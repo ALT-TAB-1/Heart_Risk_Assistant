@@ -1,9 +1,14 @@
 import json, joblib, pandas as pd, streamlit as st
-from kb import answer
+from pathlib import Path
+
+from ml.legacy.kb import answer
+
+ROOT = Path(__file__).resolve().parent
+LEGACY_ROOT = ROOT / "ml" / "legacy"
 
 st.set_page_config(page_title="Heart Risk Assistant - Clinical mode", page_icon="🫀", layout="wide")
 st.warning("Educational prototype, not a medical device. In an emergency call 112.")
-B = joblib.load("model_bundle.joblib"); MODEL, EXPL = B["model"], B["explainer"]; M = json.load(open("metrics.json"))
+B = joblib.load(LEGACY_ROOT / "model_bundle.joblib"); MODEL, EXPL = B["model"], B["explainer"]; M = json.loads((LEGACY_ROOT / "metrics.json").read_text(encoding="utf-8"))
 st.markdown("""<style>
 .block-container{padding-top:1.5rem;max-width:1150px}
 .hero{background:linear-gradient(135deg,#7f1d3a,#d6455a);color:#fff;border-radius:18px;padding:22px 28px;margin-bottom:14px}

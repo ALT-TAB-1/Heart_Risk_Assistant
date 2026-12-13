@@ -73,7 +73,7 @@ def test_recall_threshold_is_highest_cutoff_meeting_target():
 
 
 def test_nested_cross_validation_meets_minimum_recall_target():
-    metrics = json.loads((ROOT / "framingham_metrics.json").read_text(encoding="utf-8"))
+    metrics = json.loads((ROOT / "ml" / "framingham_metrics.json").read_text(encoding="utf-8"))
     target = metrics["threshold_selection"]["minimum_recall_target"]
 
     assert target == 0.70

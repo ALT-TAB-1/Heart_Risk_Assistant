@@ -3,6 +3,7 @@
  2) 5-fold x 20-repeat cross-validation (more reliable on 302 patients).
 """
 import json, joblib, warnings, numpy as np, pandas as pd
+from pathlib import Path
 warnings.filterwarnings("ignore")
 from sklearn.model_selection import RepeatedStratifiedKFold, cross_validate, train_test_split
 from sklearn.pipeline import Pipeline
@@ -12,7 +13,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, roc_auc_score, recall_score, precision_score
 
 SEED = 42
-d = pd.read_csv("heart.csv").drop_duplicates()
+LEGACY_ROOT = Path(__file__).resolve().parent
+d = pd.read_csv(LEGACY_ROOT / "heart.csv").drop_duplicates()
 y = 1 - d["target"]                      # source CSV: 0 = disease -> flip so 1 = disease
 X = d.drop(columns="target")
 CAT = ["sex", "cp", "fbs", "restecg", "exang", "slope", "ca", "thal"]
@@ -37,5 +39,5 @@ cvm = {k: float(np.mean(r["test_" + k])) for k in ["accuracy", "roc_auc", "recal
 cvm["accuracy_std"] = float(np.std(r["test_accuracy"]))
 metrics = dict(holdout={k: round(v, 3) for k, v in holdout.items()}, cv={k: round(v, 3) for k, v in cvm.items()}, n=len(d), seed=SEED)
 print(json.dumps(metrics, indent=1))
-joblib.dump(dict(model=model().fit(X, y), explainer=model().fit(X, y)), "model_bundle.joblib")
-json.dump(metrics, open("metrics.json", "w"))
+joblib.dump(dict(model=model().fit(X, y), explainer=model().fit(X, y)), LEGACY_ROOT / "model_bundle.joblib")
+(LEGACY_ROOT / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")

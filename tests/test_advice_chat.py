@@ -1,6 +1,6 @@
 from heart_risk.advice import DISCLAIMER, advice_for
 from heart_risk.ollama_client import OllamaUnavailable
-from kb import answer
+from ml.legacy.kb import answer
 
 
 def test_advice_rules_match_confirmed_values_without_model_calls():

@@ -78,6 +78,36 @@ Each screen displays the safety banner: **“Educational prototype, not a medica
    streamlit run clinical_app.py
    ```
 
+## Project structure
+
+```text
+Heart-Risk-Assistant/
+├── app.py                  # Main patient/hospital/admin portal
+├── clinical_app.py         # Optional legacy Cleveland clinical-feature app
+├── heart_risk/             # Application modules
+├── ml/
+│   ├── framingham_model.joblib
+│   ├── framingham_metrics.json
+│   └── legacy/
+│       ├── heart.csv
+│       ├── kb.py
+│       ├── metrics.json
+│       ├── model_bundle.joblib
+│       └── train.py
+├── data/
+│   └── raw/
+│       └── framingham_heart_study.csv
+├── instance/
+│   └── heart_risk.sqlite3
+├── samples/
+├── tests/
+├── train_framingham.py
+├── seed_data.py
+└── requirements.txt
+```
+
+Generated SQLite databases, private uploads, raw data, virtual environments, and caches are ignored by Git.
+
 ## Demo accounts and walkthrough
 
 Seeded email addresses (passwords are those you set in `.env`):
@@ -105,7 +135,7 @@ The sample report and all seeded patient details are synthetic. Do not enter rea
 
 ## Model, data, metrics, and limitations
 
-The portal model uses 13 patient-providable fields from the local `framingham_heart_study.csv`: age, sex, current smoking, cigarettes per day, blood-pressure medication, reported hypertension, diabetes, total cholesterol, systolic/diastolic blood pressure, BMI, heart rate, and glucose. It predicts the dataset's `TenYearCHD` label. The pipeline uses median imputation with missingness indicators, standardization, class-weighted logistic regression, and sigmoid probability calibration. Rather than using the default 0.5 cutoff, each outer fold selects its High cutoff from calibrated out-of-fold predictions on that fold's training partition, then evaluates it on the untouched outer test fold. The inner selection target is 80% recall to provide margin over the 70% minimum. Five stratified outer folds and internal five-fold calibration were used; results below are from the actual nested run saved in `framingham_metrics.json`:
+The portal model uses 13 patient-providable fields from the local `data/raw/framingham_heart_study.csv`: age, sex, current smoking, cigarettes per day, blood-pressure medication, reported hypertension, diabetes, total cholesterol, systolic/diastolic blood pressure, BMI, heart rate, and glucose. It predicts the dataset's `TenYearCHD` label. The pipeline uses median imputation with missingness indicators, standardization, class-weighted logistic regression, and sigmoid probability calibration. Rather than using the default 0.5 cutoff, each outer fold selects its High cutoff from calibrated out-of-fold predictions on that fold's training partition, then evaluates it on the untouched outer test fold. The inner selection target is 80% recall to provide margin over the 70% minimum. Five stratified outer folds and internal five-fold calibration were used; results below are from the actual nested run saved in `ml/framingham_metrics.json`:
 
 | Metric | Mean outer-fold result |
 |---|---:|
@@ -117,7 +147,7 @@ Pooled outer-fold recall was **0.7811**, pooled precision **0.2283**, and pooled
 
 The deployed score bands use thresholds derived from full-dataset, sigmoid-calibrated out-of-fold probabilities: **Low <8.02%**, **Moderate 8.02%-<11.30%**, and **High >=11.30%**. The moderate boundary targets 90% recall and the High boundary targets 80% recall during threshold selection. They are data-derived prototype display bands, not medical thresholds or clinical triage. The High band displays “Please consult a doctor soon” as a safety prompt. The “what drives this” chart is coefficient-based association, not proof or causation.
 
-The CSV was already present locally and has a Framingham-like field layout, but its upstream source, exact dataset version, and license were not provided. The CSV is intentionally not committed or redistributed. Do not assume it is an official Framingham release or that it is licensed for redistribution. Obtain and verify an authorized dataset copy before reproducing training or sharing derived artifacts. Run `python train_framingham.py` from the repository root when that CSV is available.
+The CSV was already present locally and has a Framingham-like field layout, but **source unverified**: its upstream source, exact dataset version, and license were not provided. The CSV is intentionally not committed or redistributed. Do not assume it is an official Framingham release or that it is licensed for redistribution. Obtain and verify an authorized dataset copy before reproducing training or sharing derived artifacts. Run `python train_framingham.py` from the repository root when that CSV is available.
 
 The former Cleveland feature model remains in `clinical_app.py` as an optional legacy mode. Its inputs require clinical test-derived values that ordinary patients may not know; it is not the portal's default model.
 

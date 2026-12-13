@@ -11,7 +11,8 @@ from heart_risk.model import FEATURE_LABELS, FEATURES, feature_contributions, pr
 from heart_risk.risk import risk_level
 
 
-MODEL_PATH = Path("framingham_model.joblib")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_PATH = PROJECT_ROOT / "ml" / "framingham_model.joblib"
 
 
 def load_model_bundle(path: str | Path = MODEL_PATH) -> dict[str, Any]:

@@ -3,10 +3,7 @@ venv/
 .venv/
 .env
 *.py[cod]
-heart_risk.sqlite3
-heart.csv
-framingham_heart_study.csv
-instance/
+*.sqlite3
+instance/private_uploads/
 uploads/
-framingham_model.joblib
-framingham_metrics.json
+data/raw/

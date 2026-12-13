@@ -48,10 +48,11 @@ from heart_risk.services import (
     withdraw_consent,
 )
 from heart_risk.workflow import assess, extraction_to_features, load_model_bundle
-from kb import answer
+from ml.legacy.kb import answer
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
-METRICS_PATH = Path("framingham_metrics.json")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+METRICS_PATH = PROJECT_ROOT / "ml" / "framingham_metrics.json"
 EXTRACTION_LABELS = {
     "age": "Age (years)",
     "sex": "Sex",

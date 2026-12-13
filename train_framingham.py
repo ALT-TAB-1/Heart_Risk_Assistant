@@ -16,9 +16,10 @@ from heart_risk.model import (
     risk_band_thresholds,
 )
 
-DATA_PATH = Path("framingham_heart_study.csv")
-MODEL_PATH = Path("framingham_model.joblib")
-METRICS_PATH = Path("framingham_metrics.json")
+PROJECT_ROOT = Path(__file__).resolve().parent
+DATA_PATH = PROJECT_ROOT / "data" / "raw" / "framingham_heart_study.csv"
+MODEL_PATH = PROJECT_ROOT / "ml" / "framingham_model.joblib"
+METRICS_PATH = PROJECT_ROOT / "ml" / "framingham_metrics.json"
 SEED = 42
 MINIMUM_CV_RECALL = 0.70
 
@@ -129,7 +130,7 @@ def main() -> None:
     risk_thresholds = risk_band_thresholds(y.to_numpy(), threshold_oof)
 
     metrics = {
-        "dataset_file": DATA_PATH.name,
+        "dataset_file": "data/raw/framingham_heart_study.csv",
         "dataset_source": "Unverified local input; provenance and license not provided.",
         "n": int(len(data)),
         "positive_cases": int(y.sum()),
