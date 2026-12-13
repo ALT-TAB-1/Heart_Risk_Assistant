@@ -180,6 +180,7 @@ def hospital_patients(
                ORDER BY u.name""",
             (hospital["user_id"],),
         ).fetchall()
+        _log(connection, hospital["user_id"], "list_consented_patients", None)
         return [dict(row) for row in rows if _has_consent(connection, row["id"], hospital["user_id"])]
 
 
@@ -201,6 +202,60 @@ def hospital_summary(
             if (now - updated).days > 30:
                 summary["not_updated_30_days"] += 1
     return summary
+
+
+def patient_profile(
+    patient: dict[str, Any] | None, db_path: str | None = None
+) -> dict[str, Any]:
+    actor = _actor(patient, {"patient"}, db_path)
+    with connect(db_path) as connection:
+        row = connection.execute(
+            """SELECT u.id, u.name, u.email, p.address, p.age, p.sex, p.phone,
+                      p.emergency_contact_name, p.emergency_contact_phone,
+                      p.joined_hospital_id, h.hospital_name, h.hospital_code
+               FROM users u JOIN patients p ON p.user_id = u.id
+               LEFT JOIN hospitals h ON h.user_id = p.joined_hospital_id
+               WHERE u.id = ?""",
+            (actor["id"],),
+        ).fetchone()
+    if row is None:
+        raise ValueError("Patient profile was not found")
+    with connect(db_path) as connection:
+        _log(connection, actor["id"], "read_own_profile", actor["id"])
+    return dict(row)
+
+
+def hospital_profile(
+    hospital_user: dict[str, Any] | None, db_path: str | None = None
+) -> dict[str, Any]:
+    actor = _actor(hospital_user, {"hospital"}, db_path)
+    with connect(db_path) as connection:
+        row = connection.execute(
+            """SELECT u.id, u.name, u.email, h.hospital_name, h.address,
+                      h.registration_number, h.phone, h.latitude, h.longitude,
+                      h.status, h.hospital_code
+               FROM users u JOIN hospitals h ON h.user_id = u.id
+               WHERE u.id = ?""",
+            (actor["id"],),
+        ).fetchone()
+    if row is None:
+        raise ValueError("Hospital profile was not found")
+    return dict(row)
+
+
+def consent_history_for_patient(
+    patient: dict[str, Any] | None, db_path: str | None = None
+) -> list[dict[str, Any]]:
+    actor = _actor(patient, {"patient"}, db_path)
+    with connect(db_path) as connection:
+        rows = connection.execute(
+            """SELECT h.hospital_name, c.consent_given, c.changed_at
+               FROM consent_history c
+               JOIN hospitals h ON h.user_id = c.hospital_id
+               WHERE c.patient_id = ? ORDER BY c.id DESC""",
+            (actor["id"],),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def patient_history(
@@ -226,6 +281,36 @@ def patient_history(
                FROM assessments WHERE patient_id = ? ORDER BY created_at""",
             (patient_id,),
         ).fetchall()
+        _log(connection, actor["id"], "read_patient_history", patient_id)
+        return [dict(row) for row in rows]
+
+
+def patient_documents(
+    actor_user: dict[str, Any] | None,
+    patient_id: str | None = None,
+    db_path: str | None = None,
+) -> list[dict[str, Any]]:
+    actor = _actor(actor_user, {"patient", "hospital"}, db_path)
+    record_id = patient_id or actor["id"]
+    with connect(db_path) as connection:
+        if actor["role"] == "patient" and record_id != actor["id"]:
+            raise PermissionError("Patients may only view their own documents")
+        if actor["role"] == "hospital":
+            hospital = connection.execute(
+                "SELECT status FROM hospitals WHERE user_id = ?", (actor["id"],)
+            ).fetchone()
+            if hospital is None or hospital["status"] != "approved":
+                raise PermissionError("Hospital registration is pending admin approval")
+            if not _has_consent(connection, record_id, actor["id"]):
+                raise PermissionError("Current patient consent is required")
+        rows = connection.execute(
+            """SELECT id, content_type, file_size, created_at
+               FROM documents
+               WHERE patient_id = ? AND deleted_at IS NULL
+               ORDER BY created_at DESC""",
+            (record_id,),
+        ).fetchall()
+        _log(connection, actor["id"], "list_patient_documents", record_id)
         return [dict(row) for row in rows]
 
 
@@ -256,6 +341,38 @@ def save_assessment(
             ),
         )
         _log(connection, actor["id"], "save_assessment", assessment_id)
+    return assessment_id
+
+
+def save_hospital_assessment(
+    hospital_user: dict[str, Any] | None,
+    patient_id: str,
+    values: dict[str, Any],
+    probability: float,
+    factors: list[str],
+    db_path: str | None = None,
+) -> str:
+    hospital = _approved_hospital(hospital_user, db_path)
+    if not 0 <= probability <= 1:
+        raise ValueError("Risk probability must be between 0 and 1")
+    assessment_id = uuid.uuid4().hex
+    with connect(db_path) as connection:
+        if not _has_consent(connection, patient_id, hospital["user_id"]):
+            raise PermissionError("Current patient consent is required")
+        connection.execute(
+            """INSERT INTO assessments
+               (id, patient_id, values_json, risk_probability, factors_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                assessment_id,
+                patient_id,
+                json.dumps(values, allow_nan=False),
+                probability,
+                json.dumps(factors),
+                _now(),
+            ),
+        )
+        _log(connection, hospital["user_id"], "save_hospital_assessment", assessment_id)
     return assessment_id
 
 
@@ -312,6 +429,7 @@ def hospital_alerts(
                ORDER BY a.created_at DESC""",
             (hospital["user_id"],),
         ).fetchall()
+        _log(connection, hospital["user_id"], "read_hospital_alerts", None)
         return [dict(row) for row in rows]
 
 
@@ -333,7 +451,7 @@ def respond_to_alert(
 
 
 def admin_overview(admin: dict[str, Any] | None, db_path: str | None = None) -> dict[str, int]:
-    _actor(admin, {"admin"}, db_path)
+    actor = _actor(admin, {"admin"}, db_path)
     with connect(db_path) as connection:
         counts = {
             "patients": connection.execute(
@@ -349,17 +467,19 @@ def admin_overview(admin: dict[str, Any] | None, db_path: str | None = None) -> 
                 "SELECT COUNT(*) FROM hospitals WHERE status = 'rejected'"
             ).fetchone()[0],
         }
+        _log(connection, actor["id"], "read_admin_counts", None)
     return counts
 
 
 def pending_hospitals(
     admin: dict[str, Any] | None, db_path: str | None = None
 ) -> list[dict[str, Any]]:
-    _actor(admin, {"admin"}, db_path)
+    actor = _actor(admin, {"admin"}, db_path)
     with connect(db_path) as connection:
         rows = connection.execute(
             """SELECT user_id, hospital_name, address, registration_number,
                       phone, latitude, longitude
                FROM hospitals WHERE status = 'pending' ORDER BY hospital_name"""
         ).fetchall()
+        _log(connection, actor["id"], "list_hospital_applications", None)
         return [dict(row) for row in rows]

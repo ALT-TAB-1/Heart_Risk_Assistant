@@ -98,6 +98,13 @@ class OllamaClient:
         request = urllib.request.Request(f"{self.host}/api/tags", method="GET")
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                return response.status == 200
-        except (OSError, TimeoutError, urllib.error.URLError):
+                if response.status != 200:
+                    return False
+                tags = json.loads(response.read().decode("utf-8"))
+            return any(
+                item.get("name") == self.model
+                for item in tags.get("models", [])
+                if isinstance(item, dict)
+            )
+        except (OSError, TimeoutError, urllib.error.URLError, json.JSONDecodeError):
             return False

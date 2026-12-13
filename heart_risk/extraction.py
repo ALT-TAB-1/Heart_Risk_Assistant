@@ -28,22 +28,43 @@ FIELD_SPEC: dict[str, dict[str, Any]] = {
     "diabetes": {"kind": "boolean", "unit": None},
 }
 
+def _json_value_schema(field: str, spec: dict[str, Any]) -> dict[str, Any]:
+    if spec["kind"] == "number":
+        value_schema: dict[str, Any] = {"type": ["number", "null"]}
+        unit_options = [spec["unit"]]
+        if field in {"total_cholesterol", "hdl", "ldl", "fasting_glucose"}:
+            unit_options.append("mmol/L")
+        elif field == "age":
+            unit_options.extend(["year", "yr"])
+        elif field == "heart_rate":
+            unit_options.append("beats/min")
+    elif spec["kind"] == "boolean":
+        value_schema = {"type": ["boolean", "null"]}
+        unit_options = [None]
+    else:
+        value_schema = {
+            "type": ["string", "null"],
+            "enum": ["male", "female", "other", "prefer_not_to_say", None],
+        }
+        unit_options = [None]
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["value", "unit", "confidence"],
+        "properties": {
+            "value": value_schema,
+            "unit": {"type": ["string", "null"], "enum": unit_options + [None]},
+            "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        },
+    }
+
+
 _VALUE_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": list(FIELD_SPEC),
     "properties": {
-        key: {
-            "type": "object",
-            "additionalProperties": False,
-            "required": ["value", "unit", "confidence"],
-            "properties": {
-                "value": {"type": ["number", "string", "boolean", "null"]},
-                "unit": {"type": ["string", "null"]},
-                "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
-            },
-        }
-        for key in FIELD_SPEC
+        key: _json_value_schema(key, spec) for key, spec in FIELD_SPEC.items()
     },
 }
 
@@ -227,7 +248,11 @@ def _ocr_text(image_bytes: bytes) -> str:
         raise RuntimeError(
             "AI assistant offline and Tesseract OCR is unavailable; install Tesseract for local fallback."
         ) from exc
-    except (OSError, pytesseract.TesseractNotFoundError) as exc:
+    except pytesseract.TesseractNotFoundError as exc:
+        raise RuntimeError(
+            "AI assistant offline and Tesseract is not installed or configured; install Tesseract for local image fallback."
+        ) from exc
+    except OSError as exc:
         raise RuntimeError("AI assistant offline; local OCR could not read this image.") from exc
 
 

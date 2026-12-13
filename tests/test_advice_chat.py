@@ -14,11 +14,14 @@ def test_advice_rules_match_confirmed_values_without_model_calls():
         "smoking",
     ]
     assert "disclaimer" in flagged
+    partial_bp = advice_for({"sysBP": 131, "diaBP": None})
+    assert "bp_reference_130_80" in partial_bp["matched_rules"]
 
 
 def test_chat_falls_back_offline_and_always_adds_disclaimer():
     class OfflineClient:
         def chat(self, prompt, **kwargs):
+            del prompt, kwargs
             raise OllamaUnavailable("offline")
 
     response, source = answer(
@@ -38,6 +41,7 @@ def test_chat_only_sends_fixed_grounded_draft_to_model():
         prompt = ""
 
         def chat(self, prompt, **kwargs):
+            del kwargs
             self.prompt = prompt
             return "Your confirmed systolic blood pressure is 130 mmHg."
 
@@ -57,6 +61,7 @@ def test_chat_only_sends_fixed_grounded_draft_to_model():
 def test_chat_rejects_rephrasing_that_mentions_medicine_changes():
     class UnsafeClient:
         def chat(self, prompt, **kwargs):
+            del prompt, kwargs
             return "Change your medication today."
 
     response, source = answer("What is my risk?", [], {"p": 0.2, "level": "low"}, client=UnsafeClient())

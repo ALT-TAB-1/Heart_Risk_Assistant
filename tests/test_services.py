@@ -1,3 +1,5 @@
+import secrets
+
 import pytest
 
 from heart_risk.auth import (
@@ -6,6 +8,7 @@ from heart_risk.auth import (
     register_hospital,
     register_patient,
 )
+from heart_risk.db import connect
 from heart_risk.services import (
     admin_overview,
     approve_hospital,
@@ -18,21 +21,25 @@ from heart_risk.services import (
     pending_hospitals,
     respond_to_alert,
     save_assessment,
+    save_hospital_assessment,
     withdraw_consent,
 )
 
 
 def setup_users(db_path):
+    admin_password = secrets.token_urlsafe(16)
+    hospital_password = secrets.token_urlsafe(16)
+    patient_password = secrets.token_urlsafe(16)
     create_seed_admin(
         name="Demo Admin",
         email="admin@example.test",
-        password="demo-admin-password",
+        password=admin_password,
         db_path=str(db_path),
     )
     hospital_id = register_hospital(
         name="Demo Staff",
         email="hospital@example.test",
-        password="demo-hospital-password",
+        password=hospital_password,
         hospital_name="Demo Hospital",
         address="Demo hospital address",
         registration_number="DEMO-HOSP-1",
@@ -42,7 +49,7 @@ def setup_users(db_path):
     patient_id = register_patient(
         name="Demo Patient",
         email="patient@example.test",
-        password="demo-patient-password",
+        password=patient_password,
         address="Demo patient address",
         age=45,
         sex="female",
@@ -52,9 +59,9 @@ def setup_users(db_path):
         db_path=str(db_path),
     )
     return (
-        authenticate("admin@example.test", "demo-admin-password", str(db_path)),
-        authenticate("hospital@example.test", "demo-hospital-password", str(db_path)),
-        authenticate("patient@example.test", "demo-patient-password", str(db_path)),
+        authenticate("admin@example.test", admin_password, str(db_path)),
+        authenticate("hospital@example.test", hospital_password, str(db_path)),
+        authenticate("patient@example.test", patient_password, str(db_path)),
         hospital_id,
         patient_id,
     )
@@ -89,6 +96,15 @@ def test_consent_controls_hospital_visibility_and_is_withdrawable(tmp_path):
     assert hospital_patients(hospital, str(db_path)) == []
     with pytest.raises(PermissionError, match="consent"):
         patient_history(hospital, patient_id, str(db_path))
+    with connect(db_path) as connection:
+        actions = [
+            row["action"]
+            for row in connection.execute(
+                "SELECT action FROM access_logs WHERE actor_id = ?",
+                (hospital["id"],),
+            )
+        ]
+    assert "read_patient_history" in actions
 
 
 def test_emergency_alert_is_hospital_scoped_and_can_be_accepted(tmp_path):
@@ -115,3 +131,15 @@ def test_emergency_alert_is_hospital_scoped_and_can_be_accepted(tmp_path):
         "approved_hospitals": 1,
         "rejected_hospitals": 0,
     }
+
+
+def test_hospital_assessment_requires_and_uses_current_consent(tmp_path):
+    db_path = tmp_path / "services.sqlite3"
+    admin, hospital, patient, hospital_id, patient_id = setup_users(db_path)
+    code = approve_hospital(admin, hospital_id, str(db_path))
+    with pytest.raises(PermissionError, match="consent"):
+        save_hospital_assessment(hospital, patient_id, {"age": 45}, 0.15, [], str(db_path))
+
+    join_hospital(patient, code, True, str(db_path))
+    save_hospital_assessment(hospital, patient_id, {"age": 45}, 0.15, [], str(db_path))
+    assert len(patient_history(patient, patient_id, str(db_path))) == 1

@@ -5,6 +5,7 @@ venv/
 *.py[cod]
 heart_risk.sqlite3
 heart.csv
+framingham_heart_study.csv
 instance/
 uploads/
 framingham_model.joblib

@@ -181,12 +181,28 @@ def authenticate(
     candidate = _hash_password(password, row["password_salt"])
     if not hmac.compare_digest(candidate, row["password_hash"]) or not row["is_active"]:
         return None
+    with connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO access_logs (actor_id, action, created_at) VALUES (?, ?, ?)",
+            (row["id"], "login", _now()),
+        )
     return {
         "id": row["id"],
         "name": row["name"],
         "email": row["email"],
         "role": row["role"],
     }
+
+
+def current_user(user_id: str, db_path: str | None = None) -> dict[str, Any] | None:
+    initialize_db(db_path)
+    with connect(db_path) as connection:
+        row = connection.execute(
+            """SELECT id, name, email, role FROM users
+               WHERE id = ? AND is_active = 1""",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row is not None else None
 
 
 def require_role(user: dict[str, Any] | None, *allowed_roles: str) -> dict[str, Any]:

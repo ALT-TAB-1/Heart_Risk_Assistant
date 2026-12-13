@@ -1,4 +1,5 @@
 import io
+import secrets
 
 import pdfplumber
 import pytest
@@ -23,16 +24,19 @@ def create_upload_png():
 
 
 def setup_users(db_path):
+    admin_password = secrets.token_urlsafe(16)
+    hospital_password = secrets.token_urlsafe(16)
+    patient_password = secrets.token_urlsafe(16)
     create_seed_admin(
         name="Demo Admin",
         email="admin@example.test",
-        password="demo-admin-password",
+        password=admin_password,
         db_path=str(db_path),
     )
     hospital_id = register_hospital(
         name="Demo Staff",
         email="hospital@example.test",
-        password="demo-hospital-password",
+        password=hospital_password,
         hospital_name="Demo Hospital",
         address="Demo hospital address",
         registration_number="DEMO-HOSP-1",
@@ -42,7 +46,7 @@ def setup_users(db_path):
     patient_id = register_patient(
         name="Demo Patient",
         email="patient@example.test",
-        password="demo-patient-password",
+        password=patient_password,
         address="Demo patient address",
         age=45,
         sex="female",
@@ -51,9 +55,9 @@ def setup_users(db_path):
         emergency_contact_phone="0000000001",
         db_path=str(db_path),
     )
-    admin = authenticate("admin@example.test", "demo-admin-password", str(db_path))
-    hospital = authenticate("hospital@example.test", "demo-hospital-password", str(db_path))
-    patient = authenticate("patient@example.test", "demo-patient-password", str(db_path))
+    admin = authenticate("admin@example.test", admin_password, str(db_path))
+    hospital = authenticate("hospital@example.test", hospital_password, str(db_path))
+    patient = authenticate("patient@example.test", patient_password, str(db_path))
     code = approve_hospital(admin, hospital_id, str(db_path))
     join_hospital(patient, code, True, str(db_path))
     return hospital, patient, patient_id
@@ -62,7 +66,7 @@ def setup_users(db_path):
 def test_upload_access_requires_owner_or_current_hospital_consent(tmp_path, monkeypatch):
     db_path = tmp_path / "documents.sqlite3"
     monkeypatch.setattr(documents, "UPLOAD_ROOT", tmp_path / "private")
-    hospital, patient, patient_id = setup_users(db_path)
+    hospital, patient, _ = setup_users(db_path)
     upload_id = store_upload(patient, "test.png", create_upload_png(), db_path=str(db_path))
     content, content_type = get_upload(hospital, upload_id, str(db_path))
     assert content == create_upload_png()

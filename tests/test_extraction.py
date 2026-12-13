@@ -74,7 +74,8 @@ def test_image_is_downscaled_and_ollama_offline_uses_local_fallback(monkeypatch)
         assert max(image.size) <= 1600
 
     class OfflineClient:
-        def chat(self, *args, **kwargs):
+        def chat(self, prompt, **kwargs):
+            del prompt, kwargs
             raise OllamaUnavailable("offline")
 
     monkeypatch.setattr(
@@ -91,7 +92,8 @@ def test_image_is_downscaled_and_ollama_offline_uses_local_fallback(monkeypatch)
 def test_local_ollama_unavailable_has_explicit_message(monkeypatch):
     client = OllamaClient(host="http://localhost", timeout=1, num_ctx=4096)
 
-    def refused(*args, **kwargs):
+    def refused(request, timeout=None):
+        del request, timeout
         raise urllib.error.URLError(ConnectionRefusedError())
 
     monkeypatch.setattr("urllib.request.urlopen", refused)
@@ -102,7 +104,8 @@ def test_local_ollama_unavailable_has_explicit_message(monkeypatch):
 def test_local_ollama_timeout_has_explicit_message(monkeypatch):
     client = OllamaClient(host="http://localhost", timeout=1, num_ctx=4096)
 
-    def timed_out(*args, **kwargs):
+    def timed_out(request, timeout=None):
+        del request, timeout
         raise urllib.error.URLError(TimeoutError())
 
     monkeypatch.setattr("urllib.request.urlopen", timed_out)
@@ -116,6 +119,7 @@ def test_pdf_processes_each_page_as_a_separate_model_request():
             self.images = []
 
         def chat(self, prompt, *, image, response_schema, temperature):
+            del prompt, response_schema, temperature
             self.images.append(image)
             return extraction.json.dumps(extraction_payload())
 
@@ -133,7 +137,8 @@ def test_pdfplumber_text_fallback_works_when_ollama_is_offline():
     pdf.save()
 
     class OfflineClient:
-        def chat(self, *args, **kwargs):
+        def chat(self, prompt, **kwargs):
+            del prompt, kwargs
             raise OllamaUnavailable("offline")
 
     result = extract_pdf(output.getvalue(), OfflineClient())

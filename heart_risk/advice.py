@@ -18,13 +18,9 @@ def advice_for(values: dict[str, Any]) -> dict[str, list[str] | str]:
 
     systolic = values.get("sysBP", values.get("systolic_bp"))
     diastolic = values.get("diaBP", values.get("diastolic_bp"))
-    if (
-        isinstance(systolic, (int, float))
-        and not isinstance(systolic, bool)
-        and isinstance(diastolic, (int, float))
-        and not isinstance(diastolic, bool)
-        and (systolic >= 130 or diastolic >= 80)
-    ):
+    systolic_flag = isinstance(systolic, (int, float)) and not isinstance(systolic, bool) and systolic >= 130
+    diastolic_flag = isinstance(diastolic, (int, float)) and not isinstance(diastolic, bool) and diastolic >= 80
+    if systolic_flag or diastolic_flag:
         foods.append("Because this reading meets the prototype's BP reference rule, cut back on salt and processed food.")
         lifestyle.append("Discuss repeated high readings with a doctor; this prototype cannot diagnose hypertension.")
         matched_rules.append("bp_reference_130_80")
