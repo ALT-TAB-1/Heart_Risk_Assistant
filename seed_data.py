@@ -14,7 +14,13 @@ from heart_risk.auth import (
     register_patient,
 )
 from heart_risk.db import connect, initialize_db
-from heart_risk.services import approve_hospital, hospital_profile, join_hospital
+from heart_risk.services import (
+    approve_hospital,
+    hospital_profile,
+    join_hospital,
+    patient_profile as get_patient_profile,
+    register_hospital_patient_record,
+)
 
 
 def _password(variable: str) -> str:
@@ -120,18 +126,49 @@ def seed_demo_data() -> dict[str, str]:
         45,
         "female",
     )
-    patient_profile = None
     with connect() as connection:
-        patient_profile = connection.execute(
-            "SELECT joined_hospital_id FROM patients WHERE user_id = ?",
-            (demo_patient["id"],),
+        hospital_record = connection.execute(
+            """SELECT id, full_name, sex, date_of_birth, phone
+               FROM hospital_patients
+               WHERE hospital_id = ? AND hospital_patient_id = ?""",
+            (hospital_id, "DEMO-PT-001"),
         ).fetchone()
-    if patient_profile is None:
-        raise ValueError("Seed patient profile is missing")
-    if patient_profile["joined_hospital_id"] is None:
-        join_hospital(demo_patient, code, True)
-    elif patient_profile["joined_hospital_id"] != hospital_id:
+    if hospital_record is None:
+        hospital_record_id = register_hospital_patient_record(
+            hospital,
+            hospital_patient_id="DEMO-PT-001",
+            full_name="Demo Patient",
+            sex="female",
+            date_of_birth="1981-01-01",
+            phone="0000000000",
+        )
+    else:
+        if (
+            hospital_record["full_name"] != "Demo Patient"
+            or hospital_record["sex"] != "female"
+            or hospital_record["date_of_birth"] != "1981-01-01"
+            or hospital_record["phone"] != "0000000000"
+        ):
+            raise ValueError("The seeded hospital record differs from the synthetic demo values")
+        hospital_record_id = hospital_record["id"]
+
+    seeded_patient_profile = get_patient_profile(demo_patient)
+    if (
+        seeded_patient_profile["joined_hospital_id"]
+        and seeded_patient_profile["joined_hospital_id"] != hospital_id
+    ):
         raise ValueError("Seed demo patient is linked to a different hospital")
+    if (
+        seeded_patient_profile["hospital_record_id"] != hospital_record_id
+        or not seeded_patient_profile["consent_active"]
+    ):
+        join_hospital(
+            demo_patient,
+            code,
+            True,
+            hospital_patient_id="DEMO-PT-001",
+            date_of_birth="1981-01-01",
+        )
 
     _ensure_patient(
         "Demo Patient Without Consent",

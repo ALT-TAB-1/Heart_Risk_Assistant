@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS hospitals (
         CHECK (status IN ('pending', 'approved', 'rejected')),
     hospital_code TEXT UNIQUE
 );
+CREATE TABLE IF NOT EXISTS hospital_patients (
+    id TEXT PRIMARY KEY,
+    hospital_id TEXT NOT NULL REFERENCES hospitals(user_id) ON DELETE CASCADE,
+    hospital_patient_id TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    sex TEXT NOT NULL CHECK (sex IN ('female', 'male', 'other', 'prefer_not_to_say')),
+    date_of_birth TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    UNIQUE (hospital_id, hospital_patient_id)
+);
 CREATE TABLE IF NOT EXISTS patients (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     address TEXT NOT NULL,
@@ -43,6 +53,7 @@ CREATE TABLE IF NOT EXISTS patients (
     emergency_contact_name TEXT NOT NULL,
     emergency_contact_phone TEXT NOT NULL,
     joined_hospital_id TEXT REFERENCES hospitals(user_id),
+    hospital_record_id TEXT REFERENCES hospital_patients(id),
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS consent_history (
@@ -50,7 +61,17 @@ CREATE TABLE IF NOT EXISTS consent_history (
     patient_id TEXT NOT NULL REFERENCES patients(user_id),
     hospital_id TEXT NOT NULL REFERENCES hospitals(user_id),
     consent_given INTEGER NOT NULL CHECK (consent_given IN (0, 1)),
+    shared_fields_json TEXT NOT NULL DEFAULT '[]',
     changed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS correction_requests (
+    id TEXT PRIMARY KEY,
+    patient_id TEXT NOT NULL REFERENCES patients(user_id),
+    hospital_id TEXT NOT NULL REFERENCES hospitals(user_id),
+    details TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'reviewed')),
+    created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS assessments (
     id TEXT PRIMARY KEY,
@@ -111,6 +132,23 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 def initialize_db(db_path: str | Path | None = None) -> None:
     with connect(db_path) as connection:
         connection.executescript(SCHEMA)
+        patient_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(patients)")
+        }
+        if "hospital_record_id" not in patient_columns:
+            connection.execute(
+                "ALTER TABLE patients ADD COLUMN hospital_record_id TEXT "
+                "REFERENCES hospital_patients(id)"
+            )
+        consent_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(consent_history)")
+        }
+        if "shared_fields_json" not in consent_columns:
+            connection.execute(
+                "ALTER TABLE consent_history ADD COLUMN shared_fields_json "
+                "TEXT NOT NULL DEFAULT '[]'"
+            )
 
 
 def rows_as_dicts(rows: Iterator[sqlite3.Row]) -> list[dict[str, object]]:

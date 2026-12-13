@@ -1,5 +1,6 @@
 import io
 import secrets
+from datetime import date
 
 import pdfplumber
 import pytest
@@ -14,7 +15,12 @@ from heart_risk.auth import (
 )
 from heart_risk.documents import delete_upload, get_upload, store_upload
 from heart_risk.reports import DISCLAIMER, generate_hospital_report
-from heart_risk.services import approve_hospital, join_hospital, withdraw_consent
+from heart_risk.services import (
+    approve_hospital,
+    join_hospital,
+    register_hospital_patient_record,
+    withdraw_consent,
+)
 
 
 def create_upload_png():
@@ -59,7 +65,25 @@ def setup_users(db_path):
     hospital = authenticate("hospital@example.test", hospital_password, str(db_path))
     patient = authenticate("patient@example.test", patient_password, str(db_path))
     code = approve_hospital(admin, hospital_id, str(db_path))
-    join_hospital(patient, code, True, str(db_path))
+    hospital_patient_id = patient_id.upper()
+    birth_date = f"{date.today().year - 45}-01-01"
+    register_hospital_patient_record(
+        hospital,
+        hospital_patient_id=hospital_patient_id,
+        full_name="Demo Patient",
+        sex="female",
+        date_of_birth=birth_date,
+        phone="0000000000",
+        db_path=str(db_path),
+    )
+    join_hospital(
+        patient,
+        code,
+        True,
+        str(db_path),
+        hospital_patient_id=hospital_patient_id,
+        date_of_birth=birth_date,
+    )
     return hospital, patient, patient_id
 
 
@@ -68,13 +92,17 @@ def test_upload_access_requires_owner_or_current_hospital_consent(tmp_path, monk
     monkeypatch.setattr(documents, "UPLOAD_ROOT", tmp_path / "private")
     hospital, patient, _ = setup_users(db_path)
     upload_id = store_upload(patient, "test.png", create_upload_png(), db_path=str(db_path))
-    content, content_type = get_upload(hospital, upload_id, str(db_path))
-    assert content == create_upload_png()
-    assert content_type == "image/png"
+    with pytest.raises(PermissionError):
+        get_upload(hospital, upload_id, str(db_path))
+    hospital_upload = store_upload(
+        hospital, "hospital.png", create_upload_png(), patient["id"], str(db_path)
+    )
+    content, content_type = get_upload(hospital, hospital_upload, str(db_path))
+    assert content == create_upload_png() and content_type == "image/png"
 
     withdraw_consent(patient, str(db_path))
     with pytest.raises(PermissionError):
-        get_upload(hospital, upload_id, str(db_path))
+        get_upload(hospital, hospital_upload, str(db_path))
     assert get_upload(patient, upload_id, str(db_path))[0] == content
 
     delete_upload(patient, upload_id, str(db_path))

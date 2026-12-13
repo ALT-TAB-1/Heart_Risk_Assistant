@@ -110,7 +110,10 @@ def get_upload(
             allowed = row["patient_id"] == actor["id"]
         else:
             hospital = _approved_hospital(actor_user, db_path)
-            allowed = _has_consent(connection, row["patient_id"], hospital["user_id"])
+            allowed = (
+                row["uploaded_by"] == hospital["user_id"]
+                and _has_consent(connection, row["patient_id"], hospital["user_id"])
+            )
         if not allowed:
             raise PermissionError("You do not have permission to access this document")
         content = _private_path(row["stored_name"]).read_bytes()

@@ -64,7 +64,7 @@ Each screen displays the safety banner: **“Educational prototype, not a medica
    python seed_data.py
    ```
 
-   The script prints account email addresses and the approved hospital code, but never prints passwords. The demo patient is pre-joined with explicit demo consent; a second synthetic patient is not joined and is not visible to the hospital. Change the `.env` passwords before running the seed script.
+   The script prints account email addresses and the approved hospital code, but never prints passwords. A synthetic hospital record is seeded for the pre-joined demo patient with explicit demo consent; a second synthetic patient is not joined and is not visible to the hospital. Change the `.env` passwords before running the seed script.
 
 9. Start the portal:
 
@@ -119,11 +119,19 @@ Seeded email addresses (passwords are those you set in `.env`):
 
 Walkthrough:
 
-1. Log in as `patient@example.test`, open **Assessment → Upload PDF report**, select `samples/sample_report.pdf`, and click **Extract values**. Review the original PDF beside the extracted values, correct anything needed, and confirm before calculating.
-2. The synthetic patient is already consented to the demo hospital. Log in as `hospital@example.test`; the patient appears in the consent-scoped list. Open the patient record and optionally test image extraction with `samples/sample_report.png`; confirm values before calculating and downloading the generated report.
-3. Return to the patient dashboard and press **I need help**. Location sharing is optional and requires browser permission. The hospital dashboard refreshes alerts every 10 seconds, displays the local alert and a location link when shared, and offers **Accept / Responding**. The alert is only stored in this local prototype; it does not contact emergency services. Call 112 in an emergency.
+1. Log in as `patient@example.test`, open **Assessment → Enter values**, and enter a systolic blood pressure to enable calculation. The form groups fields into About you, Lifestyle, Medical history, and Recent measurements. Cigarettes per day appears only for current smokers; optional measurements start empty and can be marked **I don't have this**. Height and weight calculate BMI, and cholesterol/glucose support mg/dL or mmol/L. After calculation, the dashboard reports the number of inputs used and the missing optional values; missing values are not silently filled in by the form.
+2. To link an unlinked demo patient, use **Consent and files**: provide the approved hospital code, verify with the synthetic hospital patient ID and date of birth, then review and consent to sharing exactly name, sex, age, phone, and risk results. Linked demographics are read-only and show their hospital source; **Report a mistake** creates a correction request for hospital staff. The linked patient may withdraw consent at any time.
+3. Or open **Assessment → Upload PDF report**, select `samples/sample_report.pdf`, and click **Extract values**. Review the original PDF beside values populated into the same manual-entry form, correct editable fields, and confirm before calculating.
+4. The seeded synthetic patient is already consented to the demo hospital. Log in as `hospital@example.test`; the patient appears in the consent-scoped list. Open the patient record and optionally test image extraction with `samples/sample_report.png`; confirm values before calculating and downloading the generated report.
+5. Return to the patient dashboard and press **I need help**. Location sharing is optional and requires browser permission. The hospital dashboard refreshes alerts every 10 seconds, displays the local alert and a location link when shared, and offers **Accept / Responding**. The alert is only stored in this local prototype; it does not contact emergency services. Call 112 in an emergency.
 
 The sample report and all seeded patient details are synthetic. Do not enter real patient details during demos.
+
+### Patient entry and simulated hospital records
+
+The patient form requires age, sex, and systolic blood pressure. It has no prefilled measurement values; required values are validated before the calculate button is enabled. Optional fields can be left blank explicitly, uncertain history answers remain “Not sure,” and unlikely-but-valid measurements produce a warning. BMI is computed only when both height and weight are supplied. Laboratory values are converted to mg/dL for the unchanged risk model. The result shows which model inputs were present and which optional inputs remain missing; the underlying model still performs its existing training-median imputation, which is not presented as entered patient data or a quantified reliability gain.
+
+The `hospital_patients` table is a **simulation of a hospital records system**, not a connection to a real EHR. The demo patient verifies with a synthetic patient ID and date of birth; this local prototype does not send an OTP. Consent shares exactly name, sex, age, phone, and risk results. It does not share the patient's underlying assessment inputs or patient-uploaded reports. Hospital-provided profile fields are read-only until consent is withdrawn; correction requests are routed to the linked hospital. A patient without an active link keeps editable profile fields.
 
 ## AI use and boundaries
 
@@ -153,7 +161,7 @@ The former Cleveland feature model remains in `clinical_app.py` as an optional l
 
 ## Privacy and safety
 
-- The application uses local SQLite (`instance/heart_risk.sqlite3`) and a private upload directory (`instance/private_uploads`) by default. Upload filenames are replaced with random names; file access is checked against the owner or a currently consenting, approved hospital. Patients can delete attached files in **Consent and files**.
+- The application uses local SQLite (`instance/heart_risk.sqlite3`) and a private upload directory (`instance/private_uploads`) by default. Upload filenames are replaced with random names. Patients can access and delete their own files; a consenting hospital can access only files that its staff uploaded to that patient's record, not patient-uploaded reports.
 - Consent changes, access actions, assessments, and alerts are recorded in local database tables. Access logs use internal identifiers, not patient names or health values. A deleted file's audit metadata remains.
 - Browser geolocation is optional and requires the user's permission. Shared alert coordinates are stored locally; opening the map link uses an external map provider.
 - Passwords are PBKDF2-hashed. This local prototype is not a production security boundary: SQLite and uploaded files are not encrypted at rest, there is no enterprise identity provider, MFA, backups, retention workflow, or production-grade operational monitoring. Use synthetic data only.

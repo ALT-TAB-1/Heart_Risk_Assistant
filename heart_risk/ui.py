@@ -26,18 +26,28 @@ from heart_risk.db import initialize_db
 from heart_risk.documents import delete_upload, get_upload, store_upload
 from heart_risk.extraction import FIELD_SPEC, ExtractionResult, extract_image, extract_pdf
 from heart_risk.ollama_client import OllamaClient, OllamaError
+from heart_risk.model import FEATURE_LABELS, FEATURES, RANGES
+from heart_risk.patient_form import (
+    build_manual_features,
+    calculate_bmi,
+    convert_to_mg_dl,
+    required_fields_valid,
+)
 from heart_risk.reports import generate_hospital_report
 from heart_risk.risk import risk_level
 from heart_risk.services import (
     admin_overview,
     approve_hospital,
     consent_history_for_patient,
+    create_hospital_correction_request,
     create_emergency_alert,
     hospital_alerts,
+    hospital_correction_requests,
     hospital_patients,
     hospital_profile,
     hospital_summary,
     join_hospital,
+    lookup_hospital_code,
     patient_documents,
     patient_history,
     patient_profile,
@@ -45,7 +55,9 @@ from heart_risk.services import (
     respond_to_alert,
     save_assessment,
     save_hospital_assessment,
+    update_patient_demographics,
     withdraw_consent,
+    verify_hospital_record,
 )
 from heart_risk.workflow import assess, extraction_to_features, load_model_bundle
 from ml.legacy.kb import answer
@@ -234,6 +246,7 @@ def _render_portal() -> None:
 
 def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> None:
     profile = patient_profile(user)
+    _prime_manual_form_from_extraction(profile)
     history = patient_history(user, user["id"])
     if history:
         latest = history[-1]
@@ -256,7 +269,7 @@ def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> N
         with manual_tab:
             _render_manual_assessment(user, profile, bundle)
         with upload_tab:
-            _render_patient_upload(user, profile, bundle)
+            _render_patient_upload()
 
         _render_risk_history(history)
         st.subheader("I need help")
@@ -304,186 +317,460 @@ def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> N
 def _render_manual_assessment(
     user: dict[str, Any], profile: dict[str, Any], bundle: dict[str, Any]
 ) -> None:
-    with st.form("manual_assessment_form"):
-        c1, c2, c3 = st.columns(3)
-        age = c1.number_input("Age (years)", 18, 100, int(profile["age"]), key="manual_age")
-        sex = c2.selectbox("Sex", ["female", "male", "other", "prefer_not_to_say"], index=["female", "male", "other", "prefer_not_to_say"].index(profile["sex"]), key="manual_sex")
-        smoker = c3.selectbox("Current smoker", ["Unknown", "No", "Yes"], key="manual_smoker")
-        c4, c5, c6 = st.columns(3)
-        cigs = c4.number_input("Cigarettes per day", 0, 100, 0, key="manual_cigs")
-        bp_meds = c5.selectbox("Blood pressure medication", ["Unknown", "No", "Yes"], key="manual_bp_meds")
-        hypertension = c6.selectbox("Reported hypertension", ["Unknown", "No", "Yes"], key="manual_hyp")
-        c7, c8, c9 = st.columns(3)
-        diabetes = c7.selectbox("Diabetes", ["Unknown", "No", "Yes"], key="manual_diabetes")
-        systolic = c8.number_input("Systolic blood pressure (mmHg)", 70, 260, 120, key="manual_sbp")
-        diastolic = c9.number_input("Diastolic blood pressure (mmHg)", 40, 160, 80, key="manual_dbp")
-        c10, c11, c12 = st.columns(3)
-        cholesterol = c10.number_input("Total cholesterol (mg/dL)", 80, 600, 200, key="manual_chol")
-        bmi = c11.number_input("BMI (kg/m2)", 10.0, 80.0, 25.0, step=0.1, key="manual_bmi")
-        heart_rate = c12.number_input("Heart rate (bpm)", 30, 250, 70, key="manual_hr")
-        glucose = st.number_input("Fasting glucose (mg/dL)", 30, 600, 90, key="manual_glucose")
-        submitted = st.form_submit_button("Calculate and save estimate", type="primary")
-    if submitted:
-        features = {
-            "age": age,
-            "male": 1 if sex == "male" else 0 if sex == "female" else None,
-            "currentSmoker": _yes_no(smoker),
-            "cigsPerDay": cigs,
-            "BPMeds": _yes_no(bp_meds),
-            "prevalentHyp": _yes_no(hypertension),
-            "diabetes": _yes_no(diabetes),
-            "totChol": cholesterol,
-            "sysBP": systolic,
-            "diaBP": diastolic,
-            "BMI": bmi,
-            "heartRate": heart_rate,
-            "glucose": glucose,
-        }
+    linked = bool(profile["consent_active"] and profile["hospital_record_id"])
+    extraction = st.session_state.get("patient_extraction")
+    if extraction:
+        st.info("Values extracted from your PDF are filled below. Review or correct every editable value before calculating.")
+        if st.button("Discard extracted values", key="discard_patient_extraction"):
+            for key in (
+                "patient_extraction",
+                "patient_upload_data",
+                "patient_upload_name",
+            ):
+                st.session_state.pop(key, None)
+            st.rerun()
+        for field, messages in extraction.field_flags.items():
+            st.warning(f"{EXTRACTION_LABELS[field]}: {'; '.join(messages)}")
+        confidence_fields = [
+            f"{EXTRACTION_LABELS[field]} {score:.0%}"
+            for field, score in extraction.confidence.items()
+            if score is not None and field not in extraction.field_flags
+        ]
+        if confidence_fields:
+            st.caption("Extraction confidence: " + "; ".join(confidence_fields))
+
+    left, right = st.columns([1.3, 1]) if extraction else (st.container(), None)
+    with left:
+        st.subheader("About you")
+        source = f" (From {profile['hospital_name']})" if linked else ""
+        name = st.text_input(
+            f"Name{source}",
+            value=profile["hospital_full_name"] if linked else profile["name"],
+            disabled=linked,
+            key="manual_name",
+        )
+        age_default = profile["hospital_age"] if linked else profile["age"]
+        age = st.number_input(
+            f"Age in years{source}",
+            min_value=18,
+            max_value=100,
+            value=int(age_default) if age_default is not None else None,
+            placeholder="e.g. 45",
+            disabled=linked,
+            key="manual_age",
+        )
+        sex_value = profile["hospital_sex"] if linked else profile["sex"]
+        sex_options = ["Choose one", "female", "male", "other", "prefer_not_to_say"]
+        sex_default = sex_value if sex_value in sex_options else "Choose one"
+        sex = st.selectbox(
+            f"Sex{source}",
+            sex_options,
+            index=sex_options.index(sex_default),
+            format_func=lambda value: value.replace("_", " ").title(),
+            disabled=linked,
+            key="manual_sex",
+        )
+        phone = st.text_input(
+            f"Phone{source}",
+            value=profile["hospital_phone"] if linked else profile["phone"],
+            disabled=linked,
+            key="manual_phone",
+        )
+        st.caption("Use the profile information you want associated with this estimate.")
+        if linked:
+            _render_correction_request(user)
+
+        st.subheader("Lifestyle")
+        smoker = st.selectbox(
+            "Do you currently smoke?",
+            ["Not sure", "No", "Yes"],
+            help="Choose Yes only if you smoke now.",
+            key="manual_smoker",
+        )
+        st.caption("This asks about current smoking, not smoking earlier in life.")
+        if smoker == "Yes":
+            cigarettes = st.number_input(
+                "About how many cigarettes do you smoke per day?",
+                min_value=1,
+                max_value=100,
+                value=None,
+                placeholder="e.g. 5",
+                key="manual_cigs",
+            )
+            st.caption("Enter a whole-number daily average. This appears only when you answer Yes.")
+        else:
+            cigarettes = None
+
+        st.subheader("Medical history")
+        bp_meds = st.selectbox(
+            "Do you currently take medicine for high blood pressure?",
+            ["Not sure", "No", "Yes"],
+            key="manual_bp_meds",
+        )
+        st.caption("Choose Not sure if you do not know the medicine's purpose.")
+        hypertension = st.selectbox(
+            "Has a doctor ever told you that you have high blood pressure?",
+            ["Not sure", "No", "Yes"],
+            key="manual_hyp",
+        )
+        st.caption("Use what a health professional has told you; do not infer from one reading.")
+        diabetes = st.selectbox(
+            "Has a doctor ever told you that you have diabetes?",
+            ["Not sure", "No", "Yes"],
+            key="manual_diabetes",
+        )
+        st.caption("Choose Not sure if you have not been told either way.")
+
+        st.subheader("Recent measurements")
+        systolic = st.number_input(
+            "Systolic blood pressure (mmHg) — required",
+            min_value=int(RANGES["sysBP"][0]),
+            max_value=int(RANGES["sysBP"][1]),
+            value=None,
+            placeholder="e.g. 120",
+            key="manual_sbp",
+        )
+        st.caption("Enter the top number from a recent blood-pressure reading.")
+        diastolic = _optional_measurement(
+            "Diastolic blood pressure (mmHg)",
+            "manual_dbp",
+            int(RANGES["diaBP"][0]),
+            int(RANGES["diaBP"][1]),
+            "e.g. 80",
+            "Enter the bottom number from the same reading.",
+        )
+        cholesterol_unit = _lab_unit_selectbox("cholesterol", "manual_chol_unit")
+        cholesterol = _optional_lab_measurement(
+            "Total cholesterol",
+            "manual_chol",
+            "cholesterol",
+            cholesterol_unit,
+            80,
+            600,
+            "e.g. 190" if cholesterol_unit == "mg/dL" else "e.g. 5.2",
+        )
+        st.caption("Use the total cholesterol result shown on your report.")
+        glucose_unit = _lab_unit_selectbox("glucose", "manual_glucose_unit")
+        glucose = _optional_lab_measurement(
+            "Fasting glucose",
+            "manual_glucose",
+            "glucose",
+            glucose_unit,
+            30,
+            600,
+            "e.g. 90" if glucose_unit == "mg/dL" else "e.g. 5.0",
+        )
+        st.caption("Use a fasting glucose result only if your report identifies it as fasting.")
+        height_cm = _optional_measurement(
+            "Height (cm)",
+            "manual_height",
+            100.0,
+            250.0,
+            "e.g. 170",
+            "Enter height in centimetres; it is used with weight to calculate BMI.",
+            step=0.1,
+        )
+        weight_kg = _optional_measurement(
+            "Weight (kg)",
+            "manual_weight",
+            20.0,
+            300.0,
+            "e.g. 70",
+            "Enter weight in kilograms; it is used with height to calculate BMI.",
+            step=0.1,
+        )
+        calculated_bmi = calculate_bmi(height_cm, weight_kg)
+        reported_bmi = None
+        if extraction and extraction.values.get("bmi") is not None:
+            reported_bmi = _optional_measurement(
+                "BMI reported in uploaded PDF (kg/m2)",
+                "manual_reported_bmi",
+                float(RANGES["BMI"][0]),
+                float(RANGES["BMI"][1]),
+                "e.g. 24.5",
+                "Used only when height and weight are not both provided.",
+                step=0.1,
+            )
+        if calculated_bmi is not None:
+            st.metric("Calculated BMI", f"{calculated_bmi:.1f} kg/m2")
+            if reported_bmi is not None and abs(calculated_bmi - reported_bmi) > 1:
+                st.warning("The calculated BMI differs from the PDF value. Check height, weight, and the report.")
+        elif reported_bmi is not None:
+            st.metric("BMI from uploaded report", f"{reported_bmi:.1f} kg/m2")
+        else:
+            st.caption("BMI is calculated when both height and weight are available.")
+        heart_rate = _optional_measurement(
+            "Heart rate (beats per minute)",
+            "manual_hr",
+            int(RANGES["heartRate"][0]),
+            int(RANGES["heartRate"][1]),
+            "e.g. 72",
+            "Enter a recent resting heart-rate measurement if available.",
+        )
+
+        features = None
+        warnings: list[str] = []
         try:
+            features, warnings = build_manual_features(
+                age=age,
+                sex=sex,
+                smoker=smoker,
+                cigarettes_per_day=cigarettes,
+                bp_meds=bp_meds,
+                hypertension=hypertension,
+                diabetes=diabetes,
+                systolic_bp=systolic,
+                diastolic_bp=diastolic,
+                total_cholesterol=convert_to_mg_dl(
+                    cholesterol, "cholesterol", cholesterol_unit
+                ),
+                fasting_glucose=convert_to_mg_dl(glucose, "glucose", glucose_unit),
+                height_cm=height_cm,
+                weight_kg=weight_kg,
+                heart_rate=heart_rate,
+                reported_bmi=reported_bmi,
+            )
+        except ValueError as exc:
+            form_error = str(exc)
+        else:
+            form_error = None
+            for warning in warnings:
+                st.warning(warning)
+
+        valid = required_fields_valid(age, sex, systolic)
+        if form_error and valid:
+            st.error(form_error)
+        submitted = st.button(
+            "Calculate and save estimate",
+            type="primary",
+            disabled=not valid,
+            key="calculate_manual_assessment",
+        )
+
+    if right is not None:
+        with right:
+            _render_manual_source_preview()
+
+    if submitted and valid:
+        if form_error or features is None:
+            st.error(form_error or "Check the entered values and try again.")
+            return
+        try:
+            if not linked:
+                update_patient_demographics(
+                    user, name=name, age=int(age), sex=sex, phone=phone
+                )
             result = assess(features, bundle)
             save_assessment(user, result["inputs"], result["p"], result["up"])
-            st.success("Estimate saved to your private history.")
+            if extraction:
+                store_upload(
+                    user,
+                    st.session_state["patient_upload_name"],
+                    st.session_state["patient_upload_data"],
+                    patient_id=user["id"],
+                )
+                for key in (
+                    "patient_extraction",
+                    "patient_upload_data",
+                    "patient_upload_name",
+                ):
+                    st.session_state.pop(key, None)
+            st.success("Confirmed estimate saved to your private history.")
             st.rerun()
-        except ValueError as exc:
+        except (OSError, PermissionError, ValueError, sqlite3.Error) as exc:
             st.error(str(exc))
 
 
-def _yes_no(value: str) -> int | None:
-    return 1 if value == "Yes" else 0 if value == "No" else None
+def _prime_manual_form_from_extraction(profile: dict[str, Any]) -> None:
+    if not st.session_state.pop("patient_extraction_pending", False):
+        return
+    result: ExtractionResult = st.session_state["patient_extraction"]
+    values = result.values
+    if not (profile["consent_active"] and profile["hospital_record_id"]):
+        if values.get("age") is not None:
+            st.session_state["manual_age"] = int(values["age"])
+        if values.get("sex") is not None:
+            st.session_state["manual_sex"] = str(values["sex"])
+    mappings = {
+        "manual_smoker": {True: "Yes", False: "No", None: "Not sure"},
+        "manual_bp_meds": {True: "Yes", False: "No", None: "Not sure"},
+        "manual_hyp": {True: "Yes", False: "No", None: "Not sure"},
+        "manual_diabetes": {True: "Yes", False: "No", None: "Not sure"},
+    }
+    for key, mapping in mappings.items():
+        field = {
+            "manual_smoker": "smoker",
+            "manual_bp_meds": "bp_meds",
+            "manual_hyp": "reported_hypertension",
+            "manual_diabetes": "diabetes",
+        }[key]
+        st.session_state[key] = mapping[values.get(field)]
+    numeric_fields = {
+        "manual_cigs": "cigarettes_per_day",
+        "manual_sbp": "systolic_bp",
+        "manual_dbp": "diastolic_bp",
+        "manual_chol": "total_cholesterol",
+        "manual_glucose": "fasting_glucose",
+        "manual_hr": "heart_rate",
+        "manual_reported_bmi": "bmi",
+    }
+    for key, field in numeric_fields.items():
+        value = values.get(field)
+        st.session_state[key] = float(value) if value is not None else None
+    st.session_state["manual_height"] = None
+    st.session_state["manual_weight"] = None
+    for key in (
+        "manual_dbp_not_have",
+        "manual_chol_not_have",
+        "manual_glucose_not_have",
+        "manual_height_not_have",
+        "manual_weight_not_have",
+        "manual_reported_bmi_not_have",
+        "manual_hr_not_have",
+    ):
+        st.session_state[key] = False
+    st.session_state["manual_chol_unit"] = "mg/dL"
+    st.session_state["manual_chol_unit_previous"] = "mg/dL"
+    st.session_state["manual_glucose_unit"] = "mg/dL"
+    st.session_state["manual_glucose_unit_previous"] = "mg/dL"
 
 
-def _render_patient_upload(
-    user: dict[str, Any], profile: dict[str, Any], bundle: dict[str, Any]
+def _lab_unit_changed(
+    analyte: str, value_key: str, unit_key: str, previous_unit_key: str
 ) -> None:
+    old_unit = st.session_state.get(previous_unit_key, "mg/dL")
+    new_unit = st.session_state[unit_key]
+    value = st.session_state.get(value_key)
+    if value is not None and old_unit != new_unit:
+        value_mg_dl = convert_to_mg_dl(value, analyte, old_unit)
+        factor = 38.67 if analyte == "cholesterol" else 18.018
+        st.session_state[value_key] = (
+            value_mg_dl if new_unit == "mg/dL" else value_mg_dl / factor
+        )
+    st.session_state[previous_unit_key] = new_unit
+
+
+def _lab_unit_selectbox(analyte: str, key: str) -> str:
+    previous_key = f"{key}_previous"
+    st.session_state.setdefault(previous_key, st.session_state.get(key, "mg/dL"))
+    value_key = "manual_chol" if analyte == "cholesterol" else "manual_glucose"
+    return st.selectbox(
+        f"{analyte.title()} unit",
+        ["mg/dL", "mmol/L"],
+        key=key,
+        on_change=_lab_unit_changed,
+        args=(analyte, value_key, key, previous_key),
+    )
+
+
+def _optional_measurement(
+    label: str,
+    key: str,
+    minimum: int | float,
+    maximum: int | float,
+    placeholder: str,
+    help_text: str,
+    *,
+    step: int | float = 1,
+) -> float | None:
+    missing = st.checkbox("I don't have this", key=f"{key}_not_have")
+    value = st.number_input(
+        label,
+        min_value=minimum,
+        max_value=maximum,
+        value=None,
+        placeholder=placeholder,
+        step=step,
+        disabled=missing,
+        key=key,
+    )
+    st.caption(help_text)
+    return None if missing else value
+
+
+def _optional_lab_measurement(
+    label: str,
+    key: str,
+    analyte: str,
+    unit: str,
+    minimum_mg_dl: int,
+    maximum_mg_dl: int,
+    placeholder: str,
+) -> float | None:
+    missing = st.checkbox("I don't have this", key=f"{key}_not_have")
+    factor = 38.67 if analyte == "cholesterol" else 18.018
+    minimum = minimum_mg_dl if unit == "mg/dL" else minimum_mg_dl / factor
+    maximum = maximum_mg_dl if unit == "mg/dL" else maximum_mg_dl / factor
+    value = st.number_input(
+        f"{label} ({unit})",
+        min_value=float(minimum),
+        max_value=float(maximum),
+        value=None,
+        placeholder=placeholder,
+        step=0.1,
+        disabled=missing,
+        key=key,
+    )
+    return None if missing else value
+
+
+def _render_manual_source_preview() -> None:
+    st.markdown("**Original uploaded PDF page**")
+    original = st.session_state.get("patient_upload_data")
+    if not original:
+        return
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(original)) as pdf:
+            if pdf.pages:
+                image = pdf.pages[0].to_image(resolution=150).original
+                st.image(image, width="stretch")
+    except (OSError, RuntimeError, ValueError) as exc:
+        st.error(f"Could not render the original PDF page: {exc}")
+
+
+def _render_correction_request(user: dict[str, Any]) -> None:
+    with st.expander("Report a mistake in the hospital profile"):
+        details = st.text_area(
+            "What should the hospital check?",
+            max_chars=1000,
+            key="hospital_correction_details",
+        )
+        if st.button("Send correction request", key="send_hospital_correction"):
+            try:
+                create_hospital_correction_request(user, details)
+                st.success("Correction request sent to the hospital for review.")
+                st.rerun()
+            except (PermissionError, ValueError, sqlite3.Error) as exc:
+                st.error(str(exc))
+
+
+def _render_patient_upload() -> None:
     uploaded = st.file_uploader("Select a PDF report", type=["pdf"], key="patient_pdf_upload")
     if uploaded is None:
         return
     if uploaded.size > MAX_UPLOAD_BYTES:
         st.error("This upload exceeds the 15 MB limit.")
         return
+    upload_data = uploaded.getvalue()
+    if (
+        st.session_state.get("patient_extraction")
+        and st.session_state.get("patient_upload_data") != upload_data
+    ):
+        for key in ("patient_extraction", "patient_upload_data", "patient_upload_name"):
+            st.session_state.pop(key, None)
     if st.button("Extract values", key="extract_patient_pdf"):
         with st.spinner("Reading PDF pages one at a time..."):
             try:
-                result = extract_pdf(uploaded.getvalue())
+                result = extract_pdf(upload_data)
                 st.session_state["patient_extraction"] = result
-                st.session_state["patient_upload_data"] = uploaded.getvalue()
+                st.session_state["patient_upload_data"] = upload_data
                 st.session_state["patient_upload_name"] = uploaded.name
+                st.session_state["patient_extraction_pending"] = True
+                st.rerun()
             except (OllamaError, OSError, RuntimeError, ValueError) as exc:
                 st.error(str(exc))
-    result = st.session_state.get("patient_extraction")
-    if result:
-        _render_extraction_confirmation(
-            result,
-            st.session_state["patient_upload_data"],
-            st.session_state["patient_upload_name"],
-            profile,
-            bundle,
-            "patient",
-            user,
-            user["id"],
-        )
-
-
-def _render_extraction_confirmation(
-    result: ExtractionResult,
-    original: bytes,
-    filename: str,
-    profile: dict[str, Any],
-    bundle: dict[str, Any],
-    owner_type: str,
-    actor: dict[str, Any],
-    patient_id: str,
-) -> None:
-    st.subheader("Confirm or correct extracted values")
-    st.caption(f"Extraction method: {result.source}. Missing fields remain blank until you confirm them.")
-    left, right = st.columns([1.25, 1])
-    confirmed: dict[str, Any] = {}
-    with left:
-        with st.form(f"confirm_{owner_type}_{patient_id}"):
-            for field, spec in FIELD_SPEC.items():
-                initial = result.values[field]
-                if initial is None and field == "age":
-                    initial = profile.get("age")
-                if initial is None and field == "sex":
-                    initial = profile.get("sex")
-                messages = result.field_flags.get(field, [])
-                if messages:
-                    st.warning(f"{EXTRACTION_LABELS[field]}: {'; '.join(messages)}")
-                elif result.confidence[field] is not None:
-                    st.caption(f"{EXTRACTION_LABELS[field]} confidence: {result.confidence[field]:.0%}")
-                elif field in {"age", "sex"} and initial is not None:
-                    st.caption(f"{EXTRACTION_LABELS[field]} came from your profile; confirm it.")
-                if spec["kind"] == "number":
-                    low, high = spec["range"]
-                    confirmed[field] = st.number_input(
-                        EXTRACTION_LABELS[field],
-                        min_value=float(low),
-                        max_value=float(high),
-                        value=float(initial) if initial is not None else None,
-                        step=0.1 if field == "bmi" else 1.0,
-                        key=f"{owner_type}_{patient_id}_{field}",
-                    )
-                elif spec["kind"] == "boolean":
-                    options = [None, False, True]
-                    confirmed[field] = st.selectbox(
-                        EXTRACTION_LABELS[field],
-                        options,
-                        index=options.index(initial) if initial in options else 0,
-                        format_func=lambda value: "Not provided" if value is None else "Yes" if value else "No",
-                        key=f"{owner_type}_{patient_id}_{field}",
-                    )
-                else:
-                    options = [None, "female", "male", "other", "prefer_not_to_say"]
-                    confirmed[field] = st.selectbox(
-                        EXTRACTION_LABELS[field],
-                        options,
-                        index=options.index(initial) if initial in options else 0,
-                        format_func=lambda value: "Not provided" if value is None else value.replace("_", " ").title(),
-                        key=f"{owner_type}_{patient_id}_{field}",
-                    )
-            submitted = st.form_submit_button("Confirm values and calculate risk", type="primary")
-    with right:
-        st.markdown("**Original report page/image**")
-        if filename.lower().endswith(".pdf"):
-            try:
-                import pdfplumber
-
-                with pdfplumber.open(io.BytesIO(original)) as pdf:
-                    if pdf.pages:
-                        page_number = st.selectbox(
-                            "Preview page",
-                            range(len(pdf.pages)),
-                            format_func=lambda value: f"Page {value + 1}",
-                            key=f"{owner_type}_{patient_id}_preview",
-                        )
-                        image = pdf.pages[page_number].to_image(resolution=150).original
-                        st.image(image, width="stretch")
-            except (OSError, RuntimeError, ValueError) as exc:
-                st.error(f"Could not render the original page: {exc}")
-                st.download_button("Download original PDF", original, file_name=filename)
-        else:
-            st.image(original, width="stretch")
-
-    if submitted:
-        features = extraction_to_features(confirmed, profile)
-        try:
-            result_data = assess(features, bundle)
-            if owner_type == "patient":
-                save_assessment(actor, result_data["inputs"], result_data["p"], result_data["up"])
-            else:
-                save_hospital_assessment(
-                    actor,
-                    patient_id,
-                    result_data["inputs"],
-                    result_data["p"],
-                    result_data["up"],
-                )
-            store_upload(actor, filename, original, patient_id=patient_id)
-            st.session_state.pop("patient_extraction" if owner_type == "patient" else f"hospital_extraction_{patient_id}", None)
-            st.success("Confirmed estimate and private report attachment saved.")
-            st.rerun()
-        except (OSError, PermissionError, ValueError, sqlite3.Error) as exc:
-            st.error(str(exc))
 
 
 def _render_saved_assessment(record: dict[str, Any], bundle: dict[str, Any]) -> None:
@@ -519,8 +806,21 @@ def _render_saved_assessment(record: dict[str, Any], bundle: dict[str, Any]) -> 
             st.subheader("What drives this model estimate")
             st.bar_chart(prediction["s"].rename("Standardized model contribution"), horizontal=True)
         missing = [field for field, value in values.items() if value is None]
+        used = len(values) - len(missing)
+        st.info(f"Inputs used: {used} of {len(FEATURES)} model inputs.")
         if missing:
-            st.warning("Some model inputs were missing and imputed to training medians: " + ", ".join(missing))
+            missing_labels = [FEATURE_LABELS.get(field, field) for field in missing]
+            st.warning(
+                "Missing inputs to add for a more complete estimate: "
+                + ", ".join(missing_labels)
+            )
+            st.caption(
+                "No form defaults were inserted. The existing model imputes training-set "
+                "medians for missing optional inputs; the app cannot quantify a per-field "
+                "reliability gain."
+            )
+        else:
+            st.caption("All model input fields were provided. This prototype is not clinically validated.")
         st.caption("These are model associations, not proof or a causal explanation.")
         _render_what_if(prediction, bundle)
     except (KeyError, TypeError, ValueError) as exc:
@@ -601,24 +901,22 @@ def _render_risk_history(history: list[dict[str, Any]]) -> None:
 
 def _render_consent_and_files(user: dict[str, Any], profile: dict[str, Any]) -> None:
     st.subheader("Hospital sharing consent")
-    if profile["joined_hospital_id"]:
+    if profile["consent_active"]:
         st.info(f"Joined hospital: {profile['hospital_name']}. Sharing is currently enabled.")
+        st.write("Shared profile fields: name, sex, age, and phone.")
+        st.write("The hospital can also see your risk results.")
+        st.caption(
+            "This consent does not share your underlying assessment inputs or patient-uploaded reports."
+        )
         if st.button("Withdraw consent", key="withdraw_consent"):
             withdraw_consent(user)
             st.success("Consent withdrawn. The hospital can no longer view your record.")
+            _clear_pending_hospital_link()
             st.rerun()
     else:
-        with st.form("join_hospital_form"):
-            code = st.text_input("Hospital code")
-            consent = st.checkbox("I explicitly consent to share my assessment and attached reports with this hospital.")
-            submitted = st.form_submit_button("Join hospital")
-        if submitted:
-            try:
-                join_hospital(user, code, consent)
-                st.success("Hospital joined with your consent.")
-                st.rerun()
-            except (PermissionError, ValueError) as exc:
-                st.error(str(exc))
+        if profile["joined_hospital_id"]:
+            st.warning("Your previous hospital link is inactive. Verify the hospital record and review the new consent scope to reconnect.")
+        _render_hospital_link_flow(user)
 
     consents = consent_history_for_patient(user)
     if consents:
@@ -652,6 +950,81 @@ def _render_consent_and_files(user: dict[str, Any], profile: dict[str, Any]) -> 
                     st.error(str(exc))
 
 
+def _render_hospital_link_flow(user: dict[str, Any]) -> None:
+    hospital = st.session_state.get("pending_hospital_lookup")
+    verified_record = st.session_state.get("pending_hospital_prefill")
+    if hospital is None:
+        st.session_state.pop("hospital_link_consent", None)
+        code = st.text_input("Hospital code", key="hospital_join_code")
+        if st.button("Continue with hospital code", key="lookup_hospital_code"):
+            try:
+                hospital = lookup_hospital_code(user, code)
+                st.session_state["pending_hospital_lookup"] = {
+                    **hospital,
+                    "code": code.strip().upper(),
+                }
+                st.rerun()
+            except (PermissionError, ValueError) as exc:
+                st.error(str(exc))
+        return
+
+    st.write(f"Hospital: **{hospital['hospital_name']}**")
+    if verified_record is None:
+        st.caption("Verify your hospital record with the ID and date of birth already on file.")
+        patient_id = st.text_input("Hospital patient ID", key="hospital_patient_id")
+        birth_date = st.text_input(
+            "Date of birth (YYYY-MM-DD)",
+            placeholder="e.g. 1981-01-01",
+            key="hospital_patient_dob",
+        )
+        if st.button("Verify hospital record", key="verify_hospital_record"):
+            st.session_state.pop("pending_hospital_prefill", None)
+            try:
+                st.session_state["pending_hospital_prefill"] = verify_hospital_record(
+                    user, hospital["code"], patient_id, birth_date
+                )
+                st.rerun()
+            except (PermissionError, ValueError) as exc:
+                st.error(str(exc))
+    else:
+        st.subheader("Review fields and consent")
+        st.write(f"Name: {verified_record['name']}")
+        st.write(f"Sex: {verified_record['sex'].replace('_', ' ').title()}")
+        st.write(f"Age: {verified_record['age']}")
+        st.write(f"Phone: {verified_record['phone']}")
+        st.markdown(
+            "If you consent, this hospital can access **name, sex, age, phone, and risk results**. "
+            "It will not get your underlying assessment inputs or patient-uploaded reports through this link."
+        )
+        consent = st.checkbox(
+            "I agree to share exactly those profile fields and my risk results with this hospital.",
+            key="hospital_link_consent",
+        )
+        if st.button("Consent and join hospital", disabled=not consent, key="confirm_hospital_link"):
+            try:
+                join_hospital(
+                    user,
+                    hospital["code"],
+                    True,
+                    hospital_patient_id=verified_record["hospital_patient_id"],
+                    date_of_birth=verified_record["date_of_birth"],
+                )
+                _clear_pending_hospital_link()
+                st.success("Hospital joined with your consent.")
+                st.rerun()
+            except (PermissionError, ValueError, sqlite3.Error) as exc:
+                st.error(str(exc))
+
+    if st.button("Cancel hospital link", key="cancel_hospital_link"):
+        _clear_pending_hospital_link()
+        st.rerun()
+
+
+def _clear_pending_hospital_link() -> None:
+    for key in ("pending_hospital_lookup", "pending_hospital_prefill"):
+        st.session_state.pop(key, None)
+
+
 def _render_hospital_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> None:
     profile = hospital_profile(user)
     if profile["status"] != "approved":
@@ -671,6 +1044,17 @@ def _render_hospital_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> 
     st.caption("Score bands are non-clinical prototype labels. Only joined patients with current consent are listed.")
 
     _render_live_alerts(user)
+    correction_requests = hospital_correction_requests(user)
+    st.subheader("Patient profile correction requests")
+    if correction_requests:
+        for request in correction_requests:
+            with st.container(border=True):
+                st.write(f"**{request['patient_name']}**")
+                st.caption(request["created_at"])
+                st.write(request["details"])
+    else:
+        st.caption("No pending correction requests.")
+
     patients = hospital_patients(user)
     st.subheader("Consenting patients")
     search = st.text_input("Search patient name")
