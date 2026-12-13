@@ -1,0 +1,16 @@
+{
+  "dataset_file": "framingham_heart_study.csv",
+  "dataset_source": "Unverified local input; provenance and license not provided.",
+  "n": 4240,
+  "positive_cases": 644,
+  "positive_rate": 0.15188679245283018,
+  "cv_folds": 5,
+  "cv_seed": 42,
+  "class_weight": "balanced",
+  "calibration": "sigmoid (5-fold internal calibration)",
+  "cv": {
+    "recall": 0.06212451550387597,
+    "roc_auc": 0.7239641727105143,
+    "precision": 0.7185714285714285
+  }
+}
