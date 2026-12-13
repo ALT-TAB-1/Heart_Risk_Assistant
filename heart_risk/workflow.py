@@ -16,10 +16,22 @@ MODEL_PATH = Path("framingham_model.joblib")
 
 def load_model_bundle(path: str | Path = MODEL_PATH) -> dict[str, Any]:
     bundle = joblib.load(path)
-    if not isinstance(bundle, dict) or not {"model", "explainer", "features"} <= bundle.keys():
+    if not isinstance(bundle, dict) or not {
+        "model",
+        "explainer",
+        "features",
+        "risk_thresholds",
+    } <= bundle.keys():
         raise ValueError(f"{path} does not contain a valid Framingham model bundle")
     if bundle["features"] != list(FEATURES):
         raise ValueError(f"{path} uses an unexpected model feature schema")
+    thresholds = bundle["risk_thresholds"]
+    if (
+        not isinstance(thresholds, dict)
+        or not {"moderate", "high"} <= thresholds.keys()
+        or not 0 <= thresholds["moderate"] <= thresholds["high"] <= 1
+    ):
+        raise ValueError(f"{path} does not contain valid risk band thresholds")
     return bundle
 
 
@@ -69,7 +81,7 @@ def assess(values: dict[str, Any], bundle: dict[str, Any]) -> dict[str, Any]:
     ]
     return {
         "p": probability,
-        "level": risk_level(probability),
+        "level": risk_level(probability, bundle["risk_thresholds"]),
         "s": contributions,
         "up": up,
         "down": down,

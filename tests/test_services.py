@@ -82,7 +82,11 @@ def test_consent_controls_hospital_visibility_and_is_withdrawable(tmp_path):
 
     assert [row["id"] for row in hospital_patients(hospital, str(db_path))] == [patient_id]
     assert len(patient_history(hospital, patient_id, str(db_path))) == 1
-    assert hospital_summary(hospital, str(db_path)) == {
+    assert hospital_summary(
+        hospital,
+        str(db_path),
+        risk_thresholds={"moderate": 0.08, "high": 0.14},
+    ) == {
         "total": 1,
         "low": 0,
         "moderate": 0,

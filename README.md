@@ -105,15 +105,17 @@ The sample report and all seeded patient details are synthetic. Do not enter rea
 
 ## Model, data, metrics, and limitations
 
-The portal model uses 13 patient-providable fields from the local `framingham_heart_study.csv`: age, sex, current smoking, cigarettes per day, blood-pressure medication, reported hypertension, diabetes, total cholesterol, systolic/diastolic blood pressure, BMI, heart rate, and glucose. It predicts the dataset's `TenYearCHD` label. The pipeline uses median imputation with missingness indicators, standardization, class-weighted logistic regression, and sigmoid probability calibration. Cross-validation uses five stratified outer folds and internal five-fold calibration; reported recall, ROC-AUC, and precision are from the actual run saved in `framingham_metrics.json`:
+The portal model uses 13 patient-providable fields from the local `framingham_heart_study.csv`: age, sex, current smoking, cigarettes per day, blood-pressure medication, reported hypertension, diabetes, total cholesterol, systolic/diastolic blood pressure, BMI, heart rate, and glucose. It predicts the dataset's `TenYearCHD` label. The pipeline uses median imputation with missingness indicators, standardization, class-weighted logistic regression, and sigmoid probability calibration. Rather than using the default 0.5 cutoff, each outer fold selects its High cutoff from calibrated out-of-fold predictions on that fold's training partition, then evaluates it on the untouched outer test fold. The inner selection target is 80% recall to provide margin over the 70% minimum. Five stratified outer folds and internal five-fold calibration were used; results below are from the actual nested run saved in `framingham_metrics.json`:
 
-| Metric | Five-fold cross-validated result |
+| Metric | Mean outer-fold result |
 |---|---:|
-| Recall | 0.0621 |
+| Recall at selected threshold | 0.7809 |
 | ROC-AUC | 0.7240 |
-| Precision | 0.7186 |
+| Precision at selected threshold | 0.2283 |
 
-That run used 4,240 records, including 644 positive labels (15.19%). Recall is low at the default classifier threshold; the metrics are not a clinical validation. The app's **Low (<10%)**, **Moderate (10-19.9%)**, and **High (>=20%)** labels are prototype display bands only, not medical thresholds. The high band displays “Please consult a doctor soon” as a safety prompt, not as clinical triage. The “what drives this” chart is coefficient-based association, not proof or causation.
+Pooled outer-fold recall was **0.7811**, pooled precision **0.2283**, and pooled ROC-AUC **0.7228**. Recall ranged from **0.7109 to 0.8372** across folds; every fold met the 0.70 minimum. The precision trade-off is substantial: many positive predictions are false positives in this dataset. These results are not clinical validation.
+
+The deployed score bands use thresholds derived from full-dataset, sigmoid-calibrated out-of-fold probabilities: **Low <8.02%**, **Moderate 8.02%-<11.30%**, and **High >=11.30%**. The moderate boundary targets 90% recall and the High boundary targets 80% recall during threshold selection. They are data-derived prototype display bands, not medical thresholds or clinical triage. The High band displays “Please consult a doctor soon” as a safety prompt. The “what drives this” chart is coefficient-based association, not proof or causation.
 
 The CSV was already present locally and has a Framingham-like field layout, but its upstream source, exact dataset version, and license were not provided. The CSV is intentionally not committed or redistributed. Do not assume it is an official Framingham release or that it is licensed for redistribution. Obtain and verify an authorized dataset copy before reproducing training or sharing derived artifacts. Run `python train_framingham.py` from the repository root when that CSV is available.
 

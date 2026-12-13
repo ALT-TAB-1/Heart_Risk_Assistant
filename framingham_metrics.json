@@ -8,9 +8,55 @@
   "cv_seed": 42,
   "class_weight": "balanced",
   "calibration": "sigmoid (5-fold internal calibration)",
+  "threshold_selection": {
+    "method": "nested cross-validated calibrated precision-recall curve",
+    "minimum_recall_target": 0.7,
+    "band_recall_targets": {
+      "moderate": 0.9,
+      "high": 0.8
+    },
+    "final_risk_band_thresholds": {
+      "moderate": 0.08023175133204177,
+      "high": 0.1130412081412652
+    }
+  },
   "cv": {
-    "recall": 0.06212451550387597,
+    "recall": 0.7809471899224806,
+    "precision": 0.2282813363854586,
     "roc_auc": 0.7239641727105143,
-    "precision": 0.7185714285714285
+    "pooled": {
+      "recall": 0.781055900621118,
+      "precision": 0.2283250113481616,
+      "roc_auc": 0.7227639060654005
+    },
+    "folds": [
+      {
+        "recall": 0.7109375,
+        "precision": 0.22693266832917705,
+        "roc_auc": 0.7157443576388889
+      },
+      {
+        "recall": 0.8062015503875969,
+        "precision": 0.2275711159737418,
+        "roc_auc": 0.7184936011471574
+      },
+      {
+        "recall": 0.8294573643410853,
+        "precision": 0.23777777777777778,
+        "roc_auc": 0.759981024463348
+      },
+      {
+        "recall": 0.8372093023255814,
+        "precision": 0.24107142857142858,
+        "roc_auc": 0.7511185863225194
+      },
+      {
+        "recall": 0.7209302325581395,
+        "precision": 0.2080536912751678,
+        "roc_auc": 0.6744832939806578
+      }
+    ],
+    "mean_moderate_threshold": 0.08277949637321828,
+    "mean_high_threshold": 0.1170192936091192
   }
 }

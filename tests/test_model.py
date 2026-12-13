@@ -1,8 +1,21 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from heart_risk.model import FEATURES, make_calibrated_model, predict_probability, validate_features
+from heart_risk.model import (
+    FEATURES,
+    make_calibrated_model,
+    predict_probability,
+    threshold_for_recall,
+    validate_features,
+)
+from heart_risk.workflow import load_model_bundle
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def sample_features():
@@ -47,3 +60,26 @@ def test_calibrated_model_predicts_a_probability_for_patient_inputs():
 
     probability = predict_probability(model, sample_features())
     assert 0.0 <= probability <= 1.0
+
+
+def test_recall_threshold_is_highest_cutoff_meeting_target():
+    labels = np.array([0, 0, 1, 1])
+    probabilities = np.array([0.1, 0.2, 0.3, 0.4])
+
+    threshold = threshold_for_recall(labels, probabilities, 0.5)
+
+    assert threshold == 0.4
+    assert np.mean(probabilities[labels == 1] >= threshold) >= 0.5
+
+
+def test_nested_cross_validation_meets_minimum_recall_target():
+    metrics = json.loads((ROOT / "framingham_metrics.json").read_text(encoding="utf-8"))
+    target = metrics["threshold_selection"]["minimum_recall_target"]
+
+    assert target == 0.70
+    assert metrics["cv"]["pooled"]["recall"] >= target
+    assert metrics["cv"]["recall"] >= target
+    assert min(fold["recall"] for fold in metrics["cv"]["folds"]) >= target
+
+    bundle = load_model_bundle()
+    assert bundle["risk_thresholds"] == metrics["threshold_selection"]["final_risk_band_thresholds"]

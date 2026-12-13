@@ -237,7 +237,7 @@ def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> N
     if history:
         latest = history[-1]
         latest_probability = float(latest["risk_probability"])
-        latest_level = risk_level(latest_probability)
+        latest_level = risk_level(latest_probability, bundle["risk_thresholds"])
         if latest_level == "High":
             st.error("Please consult a doctor soon. This is a prototype model-score band, not a clinical classification.")
 
@@ -276,7 +276,7 @@ def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> N
                 st.error(str(exc))
 
     with chat_tab:
-        current = _current_context(history)
+        current = _current_context(history, bundle["risk_thresholds"])
         confirmed = _latest_values(history)
         _render_chat(current, confirmed)
         if confirmed:
@@ -487,7 +487,8 @@ def _render_extraction_confirmation(
 
 def _render_saved_assessment(record: dict[str, Any], bundle: dict[str, Any]) -> None:
     probability = float(record["risk_probability"])
-    level = risk_level(probability)
+    thresholds = bundle["risk_thresholds"]
+    level = risk_level(probability, thresholds)
     color = {"Low": "#2e9e6b", "Moderate": "#e0a21b", "High": "#d6455a"}[level]
     st.markdown(
         f'<div style="background:{color};color:white;padding:18px;border-radius:14px">'
@@ -496,7 +497,12 @@ def _render_saved_assessment(record: dict[str, Any], bundle: dict[str, Any]) -> 
         f'<div>Prototype score band: {level}</div></div>',
         unsafe_allow_html=True,
     )
-    st.caption("Prototype-only score bands: Low <10%, Moderate 10-19.9%, High >=20%. These are not clinical thresholds.")
+    st.caption(
+        "Data-derived calibrated score bands (not clinical thresholds): "
+        f"Low <{thresholds['moderate']:.1%}; "
+        f"Moderate {thresholds['moderate']:.1%}-<{thresholds['high']:.1%}; "
+        f"High >={thresholds['high']:.1%}."
+    )
     if level == "High":
         st.warning("Please consult a doctor soon.")
     try:
@@ -540,13 +546,15 @@ def _latest_values(history: list[dict[str, Any]]) -> dict[str, Any] | None:
     return json.loads(history[-1]["values_json"]) if history else None
 
 
-def _current_context(history: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _current_context(
+    history: list[dict[str, Any]], thresholds: dict[str, float]
+) -> dict[str, Any] | None:
     if not history:
         return None
     last = history[-1]
     return {
         "p": float(last["risk_probability"]),
-        "level": risk_level(float(last["risk_probability"])),
+        "level": risk_level(float(last["risk_probability"]), thresholds),
         "up": json.loads(last["factors_json"]),
         "down": [],
     }
@@ -652,7 +660,7 @@ def _render_hospital_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> 
         return
     st.subheader(profile["hospital_name"])
     st.caption(f"Hospital code: {profile['hospital_code']}")
-    summary = hospital_summary(user)
+    summary = hospital_summary(user, risk_thresholds=bundle["risk_thresholds"])
     cards = st.columns(5)
     cards[0].metric("Patients", summary["total"])
     cards[1].metric("Low score band", summary["low"])
@@ -668,7 +676,11 @@ def _render_hospital_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> 
     risk_filter = st.selectbox("Filter by score band", ["All", "Low", "Moderate", "High", "No assessment"])
     filtered = []
     for patient in patients:
-        level = risk_level(patient["risk_probability"]) if patient["risk_probability"] is not None else "No assessment"
+        level = (
+            risk_level(patient["risk_probability"], bundle["risk_thresholds"])
+            if patient["risk_probability"] is not None
+            else "No assessment"
+        )
         if search.lower() in patient["name"].lower() and (risk_filter == "All" or level == risk_filter):
             filtered.append((patient, level))
     table_data = [
@@ -908,4 +920,15 @@ def _render_model_details() -> None:
     middle.metric("ROC-AUC", f"{cv['roc_auc']:.3f}")
     right.metric("Precision", f"{cv['precision']:.3f}")
     st.write(f"Training rows: {metrics['n']}; positive cases: {metrics['positive_cases']}.")
+    thresholds = metrics["threshold_selection"]["final_risk_band_thresholds"]
+    st.write(
+        "Data-derived calibrated score bands: "
+        f"Low <{thresholds['moderate']:.1%}; "
+        f"Moderate {thresholds['moderate']:.1%}-<{thresholds['high']:.1%}; "
+        f"High >={thresholds['high']:.1%}."
+    )
+    st.caption(
+        "The High cutoff is selected for an 80% recall target; nested cross-validation "
+        "must maintain at least 70% pooled recall. These bands are not clinical thresholds."
+    )
     st.caption("The current local training CSV's upstream source and license were not provided; these metrics are not clinical validation.")

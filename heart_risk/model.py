@@ -9,6 +9,7 @@ import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import precision_recall_curve
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -61,6 +62,40 @@ RANGES = {
 }
 
 BINARY_FEATURES = {"male", "currentSmoker", "BPMeds", "prevalentHyp", "diabetes"}
+RISK_BAND_RECALL_TARGETS = {"moderate": 0.90, "high": 0.80}
+
+
+def threshold_for_recall(
+    y_true: Any, probabilities: Any, target_recall: float
+) -> float:
+    """Choose the highest probability threshold that meets a recall target."""
+    truth = np.asarray(y_true)
+    scores = np.asarray(probabilities, dtype=float)
+    if truth.ndim != 1 or scores.ndim != 1 or truth.shape != scores.shape:
+        raise ValueError("Labels and probabilities must be same-length one-dimensional arrays")
+    if len(truth) == 0 or set(np.unique(truth)) != {0, 1}:
+        raise ValueError("Threshold selection requires both binary classes")
+    if not np.isfinite(scores).all() or ((scores < 0) | (scores > 1)).any():
+        raise ValueError("Probabilities must be finite values between 0 and 1")
+    if not 0 < target_recall <= 1:
+        raise ValueError("Target recall must be greater than 0 and at most 1")
+
+    _, recalls, thresholds = precision_recall_curve(truth, scores)
+    eligible = np.flatnonzero(recalls[:-1] >= target_recall)
+    if not len(eligible):
+        raise ValueError(f"No probability threshold meets recall target {target_recall:.3f}")
+    return float(np.max(thresholds[eligible]))
+
+
+def risk_band_thresholds(y_true: Any, probabilities: Any) -> dict[str, float]:
+    """Derive ordered Low/Moderate/High boundaries from calibrated OOF scores."""
+    thresholds = {
+        band: threshold_for_recall(y_true, probabilities, target)
+        for band, target in RISK_BAND_RECALL_TARGETS.items()
+    }
+    if thresholds["moderate"] > thresholds["high"]:
+        raise ValueError("Derived risk band thresholds are not ordered")
+    return thresholds
 
 
 def validate_features(values: dict[str, Any]) -> dict[str, float | None]:

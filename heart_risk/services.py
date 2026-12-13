@@ -185,7 +185,10 @@ def hospital_patients(
 
 
 def hospital_summary(
-    hospital_user: dict[str, Any] | None, db_path: str | None = None
+    hospital_user: dict[str, Any] | None,
+    db_path: str | None = None,
+    *,
+    risk_thresholds: dict[str, float],
 ) -> dict[str, int]:
     patients = hospital_patients(hospital_user, db_path)
     now = datetime.now(timezone.utc)
@@ -193,7 +196,7 @@ def hospital_summary(
     for patient in patients:
         probability = patient["risk_probability"]
         if probability is not None:
-            summary[risk_level(probability).lower()] += 1
+            summary[risk_level(probability, risk_thresholds).lower()] += 1
         last_updated = patient["last_assessment"]
         if not last_updated:
             summary["not_updated_30_days"] += 1
