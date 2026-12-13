@@ -12,6 +12,7 @@ from heart_risk.services import (
     create_emergency_alert,
     hospital_alerts,
     hospital_patients,
+    hospital_summary,
     join_hospital,
     patient_history,
     pending_hospitals,
@@ -74,6 +75,13 @@ def test_consent_controls_hospital_visibility_and_is_withdrawable(tmp_path):
 
     assert [row["id"] for row in hospital_patients(hospital, str(db_path))] == [patient_id]
     assert len(patient_history(hospital, patient_id, str(db_path))) == 1
+    assert hospital_summary(hospital, str(db_path)) == {
+        "total": 1,
+        "low": 0,
+        "moderate": 0,
+        "high": 1,
+        "not_updated_30_days": 0,
+    }
     with pytest.raises(PermissionError):
         patient_history(hospital, "some-other-patient", str(db_path))
 

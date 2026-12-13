@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from heart_risk.db import connect, initialize_db
+from heart_risk.risk import risk_level
 
 
 def _now() -> str:
@@ -167,18 +168,39 @@ def hospital_patients(
     hospital = _approved_hospital(hospital_user, db_path)
     with connect(db_path) as connection:
         rows = connection.execute(
-            """SELECT u.id, u.name, p.age, p.sex, p.phone, p.created_at
+            """SELECT u.id, u.name, p.age, p.sex, p.phone, p.created_at,
+                      (SELECT a.risk_probability FROM assessments a
+                       WHERE a.patient_id = p.user_id
+                       ORDER BY a.created_at DESC LIMIT 1) AS risk_probability,
+                      (SELECT a.created_at FROM assessments a
+                       WHERE a.patient_id = p.user_id
+                       ORDER BY a.created_at DESC LIMIT 1) AS last_assessment
                FROM patients p JOIN users u ON u.id = p.user_id
                WHERE p.joined_hospital_id = ?
-                 AND EXISTS (
-                    SELECT 1 FROM consent_history c
-                    WHERE c.patient_id = p.user_id AND c.hospital_id = ?
-                    ORDER BY c.id DESC LIMIT 1
-                 )
                ORDER BY u.name""",
-            (hospital["user_id"], hospital["user_id"]),
+            (hospital["user_id"],),
         ).fetchall()
         return [dict(row) for row in rows if _has_consent(connection, row["id"], hospital["user_id"])]
+
+
+def hospital_summary(
+    hospital_user: dict[str, Any] | None, db_path: str | None = None
+) -> dict[str, int]:
+    patients = hospital_patients(hospital_user, db_path)
+    now = datetime.now(timezone.utc)
+    summary = {"total": len(patients), "low": 0, "moderate": 0, "high": 0, "not_updated_30_days": 0}
+    for patient in patients:
+        probability = patient["risk_probability"]
+        if probability is not None:
+            summary[risk_level(probability).lower()] += 1
+        last_updated = patient["last_assessment"]
+        if not last_updated:
+            summary["not_updated_30_days"] += 1
+        else:
+            updated = datetime.fromisoformat(last_updated)
+            if (now - updated).days > 30:
+                summary["not_updated_30_days"] += 1
+    return summary
 
 
 def patient_history(
