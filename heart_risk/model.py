@@ -127,11 +127,10 @@ def feature_contributions(model: Pipeline, values: dict[str, Any]) -> pd.Series:
     """Return coefficient-weighted standardized inputs, not causal explanations."""
     cleaned = validate_features(values)
     row = pd.DataFrame([[cleaned[field] for field in FEATURES]], columns=FEATURES)
-    imputed = model.named_steps["imputer"].transform(row)
+    imputer = model.named_steps["imputer"]
+    imputed = imputer.transform(row)
     scaled = model.named_steps["scaler"].transform(imputed)
     coefficients = model.named_steps["classifier"].coef_[0]
     contribution_values = scaled[0] * coefficients
-    labels = list(FEATURES)
-    if len(contribution_values) > len(labels):
-        labels.extend(f"Missing: {field}" for field in FEATURES if cleaned[field] is None)
+    labels = list(imputer.get_feature_names_out(FEATURES))
     return pd.Series(contribution_values, index=labels).sort_values()

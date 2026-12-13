@@ -20,6 +20,7 @@ FIELD_SPEC: dict[str, dict[str, Any]] = {
     "ldl": {"kind": "number", "unit": "mg/dL", "range": (10, 500)},
     "fasting_glucose": {"kind": "number", "unit": "mg/dL", "range": (30, 600)},
     "smoker": {"kind": "boolean", "unit": None},
+    "reported_hypertension": {"kind": "boolean", "unit": None},
     "cigarettes_per_day": {"kind": "number", "unit": "cigarettes/day", "range": (0, 100)},
     "bmi": {"kind": "number", "unit": "kg/m2", "range": (10, 80)},
     "heart_rate": {"kind": "number", "unit": "bpm", "range": (30, 250)},
@@ -203,6 +204,15 @@ def _report_values(text: str) -> dict[str, Any]:
     smoker = re.search(r"\bsmok(?:er|ing)\s*[:=-]\s*(yes|no|true|false)\b", normalized, re.I)
     if smoker:
         values["smoker"] = item(smoker.group(1).lower() in {"yes", "true"}, None, 0.4)
+    hypertension = re.search(
+        r"\b(?:hypertension|high blood pressure)\s*[:=-]\s*(yes|no|true|false)\b",
+        normalized,
+        re.I,
+    )
+    if hypertension:
+        values["reported_hypertension"] = item(
+            hypertension.group(1).lower() in {"yes", "true"}, None, 0.4
+        )
     return values
 
 
