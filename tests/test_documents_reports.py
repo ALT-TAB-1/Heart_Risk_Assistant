@@ -1,0 +1,107 @@
+import io
+
+import pdfplumber
+import pytest
+from PIL import Image
+
+from heart_risk import documents
+from heart_risk.auth import (
+    authenticate,
+    create_seed_admin,
+    register_hospital,
+    register_patient,
+)
+from heart_risk.documents import delete_upload, get_upload, store_upload
+from heart_risk.reports import DISCLAIMER, generate_hospital_report
+from heart_risk.services import approve_hospital, join_hospital, withdraw_consent
+
+
+def create_upload_png():
+    output = io.BytesIO()
+    Image.new("RGB", (4, 4), "white").save(output, format="PNG")
+    return output.getvalue()
+
+
+def setup_users(db_path):
+    create_seed_admin(
+        name="Demo Admin",
+        email="admin@example.test",
+        password="demo-admin-password",
+        db_path=str(db_path),
+    )
+    hospital_id = register_hospital(
+        name="Demo Staff",
+        email="hospital@example.test",
+        password="demo-hospital-password",
+        hospital_name="Demo Hospital",
+        address="Demo hospital address",
+        registration_number="DEMO-HOSP-1",
+        phone="0000000002",
+        db_path=str(db_path),
+    )
+    patient_id = register_patient(
+        name="Demo Patient",
+        email="patient@example.test",
+        password="demo-patient-password",
+        address="Demo patient address",
+        age=45,
+        sex="female",
+        phone="0000000000",
+        emergency_contact_name="Demo Contact",
+        emergency_contact_phone="0000000001",
+        db_path=str(db_path),
+    )
+    admin = authenticate("admin@example.test", "demo-admin-password", str(db_path))
+    hospital = authenticate("hospital@example.test", "demo-hospital-password", str(db_path))
+    patient = authenticate("patient@example.test", "demo-patient-password", str(db_path))
+    code = approve_hospital(admin, hospital_id, str(db_path))
+    join_hospital(patient, code, True, str(db_path))
+    return hospital, patient, patient_id
+
+
+def test_upload_access_requires_owner_or_current_hospital_consent(tmp_path, monkeypatch):
+    db_path = tmp_path / "documents.sqlite3"
+    monkeypatch.setattr(documents, "UPLOAD_ROOT", tmp_path / "private")
+    hospital, patient, patient_id = setup_users(db_path)
+    upload_id = store_upload(patient, "test.png", create_upload_png(), db_path=str(db_path))
+    content, content_type = get_upload(hospital, upload_id, str(db_path))
+    assert content == create_upload_png()
+    assert content_type == "image/png"
+
+    withdraw_consent(patient, str(db_path))
+    with pytest.raises(PermissionError):
+        get_upload(hospital, upload_id, str(db_path))
+    assert get_upload(patient, upload_id, str(db_path))[0] == content
+
+    delete_upload(patient, upload_id, str(db_path))
+    with pytest.raises(FileNotFoundError):
+        get_upload(patient, upload_id, str(db_path))
+
+
+def test_upload_rejects_bad_file_signatures_and_nonconsented_hospital(tmp_path, monkeypatch):
+    db_path = tmp_path / "documents.sqlite3"
+    monkeypatch.setattr(documents, "UPLOAD_ROOT", tmp_path / "private")
+    hospital, patient, _ = setup_users(db_path)
+    with pytest.raises(ValueError, match="valid PDF"):
+        store_upload(patient, "fake.pdf", b"not a pdf", db_path=str(db_path))
+
+    withdraw_consent(patient, str(db_path))
+    with pytest.raises(PermissionError, match="consent"):
+        store_upload(hospital, "test.png", create_upload_png(), patient["id"], str(db_path))
+
+
+def test_generated_report_contains_confirmed_data_and_disclaimer():
+    report = generate_hospital_report(
+        patient={"id": "test-record", "name": "Demo Patient", "age": 45},
+        values={"Systolic BP": "120 mmHg", "Total cholesterol": "190 mg/dL"},
+        probability=0.18,
+        factors=["age", "blood pressure"],
+        follow_up=["Discuss the estimate with a healthcare professional."],
+    )
+    with pdfplumber.open(io.BytesIO(report)) as pdf:
+        text = "\n".join(page.extract_text() or "" for page in pdf.pages)
+    text = " ".join(text.split())
+    assert "Demo Patient" in text
+    assert "18.0%" in text
+    assert "190 mg/dL" in text
+    assert DISCLAIMER in text

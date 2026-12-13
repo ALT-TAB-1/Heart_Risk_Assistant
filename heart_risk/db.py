@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS alerts (
     created_at TEXT NOT NULL,
     responded_at TEXT
 );
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY,
+    patient_id TEXT NOT NULL REFERENCES patients(user_id),
+    uploaded_by TEXT NOT NULL REFERENCES users(id),
+    stored_name TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL CHECK (content_type IN ('application/pdf', 'image/jpeg', 'image/png')),
+    file_size INTEGER NOT NULL CHECK (file_size > 0),
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+);
 CREATE TABLE IF NOT EXISTS access_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     actor_id TEXT REFERENCES users(id),
