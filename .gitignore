@@ -1,6 +1,11 @@
 __pycache__/
 venv/
 .venv/
+.env
 *.py[cod]
 heart_risk.sqlite3
 heart.csv
+instance/
+uploads/
+framingham_model.joblib
+framingham_metrics.json
