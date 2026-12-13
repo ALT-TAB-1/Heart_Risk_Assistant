@@ -157,6 +157,8 @@ The deployed score bands use thresholds derived from full-dataset, sigmoid-calib
 
 The CSV was already present locally and has a Framingham-like field layout, but **source unverified**: its upstream source, exact dataset version, and license were not provided. The CSV is intentionally not committed or redistributed. Do not assume it is an official Framingham release or that it is licensed for redistribution. Obtain and verify an authorized dataset copy before reproducing training or sharing derived artifacts. Run `python train_framingham.py` from the repository root when that CSV is available.
 
+The legacy dataset file is named `ml/legacy/heart.csv`. It is excluded from this repository because its upstream source and redistribution rights have not been verified.
+
 The former Cleveland feature model remains in `clinical_app.py` as an optional legacy mode. Its inputs require clinical test-derived values that ordinary patients may not know; it is not the portal's default model.
 
 ## Privacy and safety
