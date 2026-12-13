@@ -95,18 +95,15 @@ def test_patient_login_and_manual_assessment_ui(tmp_path, monkeypatch):
     assert all(item.key != "manual_cigs" for item in app.number_input)
     assert app.selectbox(key="manual_smoker").value == "Not sure"
     submit = next(item for item in app.button if item.label == "Calculate and save estimate")
-    assert submit.disabled
+    assert not submit.disabled
 
     app.selectbox(key="manual_smoker").set_value("Yes")
-    app.run(timeout=60)
+    submit.click().run(timeout=60)
     assert app.number_input(key="manual_cigs")
     app.selectbox(key="manual_smoker").set_value("No")
     app.number_input(key="manual_sbp").set_value(120)
-    app.run(timeout=60)
+    next(item for item in app.button if item.label == "Calculate and save estimate").click().run(timeout=60)
     assert all(item.key != "manual_cigs" for item in app.number_input)
-    submit = next(item for item in app.button if item.label == "Calculate and save estimate")
-    assert not submit.disabled
-    submit.click().run(timeout=60)
     assert not app.exception, [str(error.value) for error in app.exception]
 
     patient = authenticate("patient@example.test", password, str(db_path))

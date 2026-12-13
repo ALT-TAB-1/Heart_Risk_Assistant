@@ -10,6 +10,10 @@ Heart Risk Assistant is a local Streamlit educational prototype with a login por
 
 Each screen displays the safety banner: **“Educational prototype, not a medical device. In an emergency call 112.”**
 
+## Appearance
+
+Both a light and a dark theme are defined in `.streamlit/config.toml`, and the custom portal styling follows them. Open the app menu (**⋮**) at the top right and choose **System**, **Light**, or **Dark**. System is the default, so the portal matches the device setting until a viewer picks another option. The choice applies immediately, without restarting the app.
+
 ## Requirements and hardware
 
 - Python 3.12 or newer (the checked-in pinned dependencies were exercised in this workspace with Python 3.14).

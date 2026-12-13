@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import math
@@ -89,11 +90,6 @@ def _load_model() -> dict[str, Any]:
     return load_model_bundle()
 
 
-@st.cache_data(ttl=20)
-def _ollama_is_available(host: str, model: str) -> bool:
-    return OllamaClient(host=host, model=model).available()
-
-
 @st.cache_data
 def _alarm_wav() -> bytes:
     sample_rate = 22050
@@ -113,28 +109,410 @@ def _alarm_wav() -> bytes:
 
 def _banner() -> None:
     st.markdown(
-        """<div style="background:#fff3cd;color:#513b00;padding:10px 16px;
-        border-radius:8px;margin:0 0 16px;font-weight:600">
-        Educational prototype, not a medical device. In an emergency call 112.
+        """<div class="hr-safety">
+        <span class="hr-safety-dot" aria-hidden="true"></span>
+        <span><strong>Educational prototype — not a medical device.</strong>
+        Results are statistical estimates, not a diagnosis. In an emergency, call 112.</span>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+
+
+LIGHT_PALETTE: dict[str, str] = {
+    "ink": "#0f2e2b",
+    "ink_soft": "#294744",
+    "muted": "#5b7370",
+    "paper": "#fbfdfc",
+    "surface": "#ffffff",
+    "surface_soft": "#eef5f2",
+    "line": "#d7e4df",
+    "line_strong": "#c2d6cf",
+    "primary": "#0f766e",
+    "primary_deep": "#0a5c56",
+    "primary_soft": "#d9f0e9",
+    "on_primary": "#ffffff",
+    "amber": "#b7791f",
+    "amber_soft": "#fff6e6",
+    "amber_line": "#f0d9a8",
+    "amber_ring": "rgba(183, 121, 31, 0.18)",
+    "shadow": "rgba(15, 46, 43, 0.10)",
+    "shadow_soft": "rgba(15, 46, 43, 0.06)",
+    "glow_a": "rgba(185, 232, 212, 0.55)",
+    "glow_b": "rgba(178, 222, 235, 0.45)",
+    "monitor_bg": "#0b2f2d",
+    "monitor_bg_2": "#124a44",
+    "monitor_grid": "rgba(185, 232, 212, 0.13)",
+    "monitor_text": "#eafff7",
+    "monitor_muted": "#a9d6ca",
+    "monitor_line": "#b9e8d4",
+}
+
+DARK_PALETTE: dict[str, str] = {
+    "ink": "#e6f2ef",
+    "ink_soft": "#c3d7d2",
+    "muted": "#9db4b0",
+    "paper": "#081416",
+    "surface": "#101e21",
+    "surface_soft": "#0c191b",
+    "line": "#23383a",
+    "line_strong": "#325052",
+    "primary": "#5eead4",
+    "primary_deep": "#2fbfae",
+    "primary_soft": "#123b38",
+    "on_primary": "#06201d",
+    "amber": "#f2c063",
+    "amber_soft": "#2b2416",
+    "amber_line": "#544426",
+    "amber_ring": "rgba(242, 192, 99, 0.18)",
+    "shadow": "rgba(0, 0, 0, 0.45)",
+    "shadow_soft": "rgba(0, 0, 0, 0.25)",
+    "glow_a": "rgba(30, 110, 96, 0.25)",
+    "glow_b": "rgba(38, 90, 110, 0.22)",
+    "monitor_bg": "#071f1e",
+    "monitor_bg_2": "#0c3b36",
+    "monitor_grid": "rgba(94, 234, 212, 0.12)",
+    "monitor_text": "#d9fff5",
+    "monitor_muted": "#8fc3b8",
+    "monitor_line": "#5eead4",
+}
+
+
+def _css_variables(indent: str = "        ") -> str:
+    """Emit paired light/dark values that follow Streamlit's active theme.
+
+    Streamlit applies ``color-scheme`` to the app container when the viewer
+    switches theme, so ``light-dark()`` repaints instantly without a rerun.
+    """
+    return "\n".join(
+        f"{indent}--hr-{name.replace('_', '-')}: "
+        f"light-dark({LIGHT_PALETTE[name]}, {DARK_PALETTE[name]});"
+        for name in LIGHT_PALETTE
+    )
+
+
+def _inject_app_styles() -> None:
+    """Apply the shared visual language while remaining theme-aware."""
+
+    css = """
+    <style>
+    :root {
+    __HR_VARIABLES__
+    }
+
+    .stApp {
+        background:
+            radial-gradient(1100px 520px at 10% -10%, var(--hr-glow-a), transparent 60%),
+            radial-gradient(900px 520px at 100% 0%, var(--hr-glow-b), transparent 55%),
+            var(--hr-paper);
+        color: var(--hr-ink);
+        font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    [data-testid="stAppViewContainer"] { background: transparent; }
+    [data-testid="stHeader"] { background: transparent; }
+    .block-container { max-width: 1240px; padding-top: 1.6rem; padding-bottom: 3.5rem; }
+    h1, h2, h3, h4 { font-family: inherit; letter-spacing: -0.03em; }
+    h1 { font-weight: 800; }
+    p { line-height: 1.6; }
+    hr { border-color: var(--hr-line); }
+
+    /* ---------- Sidebar ---------- */
+    [data-testid="stSidebar"] {
+        background: var(--hr-surface-soft);
+        border-right: 1px solid var(--hr-line);
+    }
+    [data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
+    .hr-sidebar-brand { display: flex; align-items: center; gap: 0.7rem; padding: 0.15rem 0 1.15rem; }
+    .hr-logo {
+        align-items: center; background: linear-gradient(145deg, var(--hr-primary), var(--hr-primary-deep));
+        border-radius: 0.8rem; box-shadow: 0 10px 24px -14px var(--hr-primary);
+        color: var(--hr-on-primary); display: inline-flex; flex: 0 0 auto;
+        height: 2.35rem; justify-content: center; width: 2.35rem;
+    }
+    .hr-brand-name { color: var(--hr-ink); font-size: 0.98rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+    .hr-brand-sub { color: var(--hr-muted); font: 500 0.61rem/1.3 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.12em; margin-top: 0.2rem; text-transform: uppercase; }
+    .hr-user-card {
+        align-items: center; background: var(--hr-surface); border: 1px solid var(--hr-line);
+        border-radius: 1rem; box-shadow: 0 16px 40px -34px var(--hr-shadow);
+        display: flex; gap: 0.7rem; margin-bottom: 0.4rem; padding: 0.7rem 0.8rem;
+    }
+    .hr-avatar {
+        align-items: center; background: var(--hr-primary-soft); border-radius: 0.75rem;
+        color: var(--hr-primary); display: inline-flex; flex: 0 0 auto; font-size: 0.8rem;
+        font-weight: 800; height: 2.2rem; justify-content: center; letter-spacing: 0.02em; width: 2.2rem;
+    }
+    .hr-user-name { color: var(--hr-ink); font-size: 0.9rem; font-weight: 750; line-height: 1.25; }
+    .hr-role { color: var(--hr-muted); font: 500 0.62rem/1.2 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.1em; margin-top: 0.2rem; text-transform: uppercase; }
+    .hr-side-label { color: var(--hr-muted); font: 600 0.64rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.12em; margin: 1.15rem 0 0.4rem; text-transform: uppercase; }
+    .stApp .hr-sidebar-note { color: var(--hr-muted); font-size: 0.78rem; line-height: 1.5; margin: 0 0 0.4rem; }
+    .hr-side-foot { color: var(--hr-muted); font-size: 0.7rem; line-height: 1.5; margin-top: 0.9rem; }
+
+    /* ---------- Portal / brand ---------- */
+    .hr-topbar { align-items: center; display: flex; gap: 1rem; justify-content: space-between; margin-bottom: 2.4rem; }
+    .hr-brand-lockup { align-items: center; display: flex; gap: 0.7rem; }
+    .hr-kicker { color: var(--hr-primary); font: 650 0.7rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+    .stApp h1.hr-hero-title {
+        color: var(--hr-ink); font-family: inherit; font-size: clamp(2.6rem, 4.4vw, 4.35rem);
+        font-weight: 750; letter-spacing: -0.045em; line-height: 1.02; margin: 0.9rem 0 1.1rem;
+        max-width: 12ch; padding: 0;
+    }
+    .hr-hero-title em { color: var(--hr-primary); font-style: italic; font-weight: 600; }
+    .stApp .hr-hero-copy { color: var(--hr-muted); font-size: 1.02rem; line-height: 1.7; margin: 0; max-width: 48ch; }
+    .hr-chips { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 1.35rem 0 1.7rem; }
+    .hr-chip {
+        background: var(--hr-surface); border: 1px solid var(--hr-line); border-radius: 999px;
+        color: var(--hr-ink-soft); font-size: 0.76rem; font-weight: 650; padding: 0.42rem 0.72rem;
+    }
+
+    /* ---------- Monitor card ---------- */
+    .hr-monitor {
+        background: linear-gradient(145deg, var(--hr-monitor-bg), var(--hr-monitor-bg-2));
+        border: 1px solid var(--hr-line-strong); border-radius: 1.4rem; box-shadow: 0 28px 65px -32px var(--hr-shadow);
+        color: var(--hr-monitor-text); min-height: 310px; overflow: hidden; padding: 1.3rem 1.4rem; position: relative;
+    }
+    .hr-monitor::before {
+        background-image: linear-gradient(var(--hr-monitor-grid) 1px, transparent 1px),
+                          linear-gradient(90deg, var(--hr-monitor-grid) 1px, transparent 1px);
+        background-size: 26px 26px; content: ''; inset: 0; opacity: 0.8; position: absolute;
+    }
+    .hr-monitor > * { position: relative; }
+    .hr-monitor-top { align-items: center; display: flex; justify-content: space-between; font: 600 0.68rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; }
+    .hr-monitor-value { font-size: 4.3rem; font-weight: 800; letter-spacing: -0.08em; line-height: 0.9; margin-top: 3.4rem; }
+    .hr-monitor-value small { color: var(--hr-monitor-muted); font: 500 0.78rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.1em; margin-left: 0.55rem; }
+    .hr-ecg { margin-top: 2.2rem; overflow: hidden; }
+    .hr-ecg svg { animation: hr-sweep 2.9s linear infinite; display: block; min-width: 180%; }
+    /* ---------- Auth card ---------- */
+    .hr-auth-kicker { color: var(--hr-primary); font: 650 0.66rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; }
+    .stApp h2.hr-auth-title {
+        color: var(--hr-ink); font-size: 1.55rem; font-weight: 800; letter-spacing: -0.035em;
+        line-height: 1.2; margin: 0.55rem 0 0.35rem; padding: 0;
+    }
+    .stApp .hr-note { color: var(--hr-muted); font-size: 0.78rem; line-height: 1.55; margin: 0 0 0.45rem; }
+    .stApp .hr-note strong { color: var(--hr-ink); font-weight: 750; }
+    .hr-note-muted { opacity: 0.95; }
+
+    /* ---------- Tabs ---------- */
+    .stTabs [role="tablist"] { gap: 1rem; }
+    .stTabs [role="tab"] {
+        color: var(--hr-muted); font-weight: 700; padding: 0.55rem 0.1rem;
+        transition: color 0.15s ease;
+    }
+    .stTabs [role="tab"] p { font-weight: 700; }
+    .stTabs [role="tab"]:hover { color: var(--hr-ink); }
+    .stTabs [role="tab"][aria-selected="true"] { color: var(--hr-primary); }
+    .stTabs [role="tab"][aria-selected="true"] p { color: var(--hr-primary); }
+    .stTabs .react-aria-SelectionIndicator { background-color: var(--hr-primary); }
+
+    /* ---------- Forms ---------- */
+    div[data-testid="stForm"] {
+        background: var(--hr-surface); border: 1px solid var(--hr-line); border-radius: 1rem;
+        box-shadow: 0 20px 50px -44px var(--hr-shadow); padding: 1.1rem 1.15rem;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background: var(--hr-surface); border: 1px solid var(--hr-line) !important;
+        border-radius: 1.1rem; box-shadow: 0 26px 60px -50px var(--hr-shadow);
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stForm"] {
+        background: transparent; border: none; border-radius: 0; box-shadow: none; padding: 0;
+    }
+    .hr-form-section {
+        align-items: center; border-bottom: 1px dashed var(--hr-line); color: var(--hr-ink);
+        display: flex; font-size: 0.9rem; font-weight: 750; gap: 0.5rem;
+        margin: 1.15rem 0 0.7rem; padding-bottom: 0.55rem;
+    }
+    .hr-step {
+        align-items: center; background: var(--hr-primary-soft); border-radius: 0.4rem;
+        color: var(--hr-primary); display: inline-flex; font: 700 0.64rem/1 "Segoe UI", system-ui, sans-serif;
+        height: 1.25rem; justify-content: center; width: 1.25rem;
+    }
+
+    /* ---------- Controls ---------- */
+    div[data-testid="stWidgetLabel"] p { font-weight: 650; }
+    div[data-testid="stTextInput"] input,
+    div[data-testid="stNumberInput"] input,
+    div[data-testid="stTextArea"] textarea,
+    div[data-baseweb="input"] > div,
+    div[data-baseweb="select"] > div { border-radius: 0.65rem; }
+    .stButton > button, div[data-testid="stFormSubmitButton"] > button {
+        border-radius: 0.7rem; font-weight: 750; transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .stButton > button[kind="primary"], div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--hr-primary); border-color: var(--hr-primary); color: var(--hr-on-primary);
+        box-shadow: 0 12px 26px -18px var(--hr-primary);
+    }
+    .stButton > button[kind="primary"]:hover, div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
+        background: var(--hr-primary-deep); border-color: var(--hr-primary-deep);
+        color: var(--hr-on-primary); transform: translateY(-1px);
+    }
+    div[data-testid="stAlert"] { border-radius: 0.8rem; }
+    div[data-testid="stMetric"] {
+        background: var(--hr-surface); border: 1px solid var(--hr-line); border-radius: 0.9rem;
+        box-shadow: 0 18px 42px -38px var(--hr-shadow); padding: 0.9rem 1rem;
+    }
+    div[data-testid="stDataFrame"] { border: 1px solid var(--hr-line); border-radius: 0.8rem; overflow: hidden; }
+    details[data-testid="stExpander"] { background: var(--hr-surface); border: 1px solid var(--hr-line); border-radius: 0.85rem; }
+    [data-testid="stChatMessage"] {
+        background: var(--hr-surface); border: 1px solid var(--hr-line); border-radius: 0.9rem; padding: 0.65rem 0.8rem;
+    }
+
+    /* ---------- Page header / banners ---------- */
+    .hr-pagehead { padding: 0.1rem 0 1.35rem; }
+    .stApp h1.hr-pagehead-title {
+        color: var(--hr-ink); font-family: inherit;
+        font-size: clamp(2rem, 3vw, 2.65rem); font-weight: 700; letter-spacing: -0.04em;
+        line-height: 1.05; margin: 0.55rem 0 0.4rem; padding: 0;
+    }
+    .stApp .hr-pagehead-copy { color: var(--hr-muted); font-size: 0.94rem; line-height: 1.65; margin: 0; max-width: 74ch; }
+    .hr-safety {
+        align-items: flex-start; background: var(--hr-amber-soft); border: 1px solid var(--hr-amber-line);
+        border-radius: 0.85rem; color: var(--hr-ink); display: flex; font-size: 0.84rem;
+        gap: 0.65rem; line-height: 1.55; margin: 0 0 1.2rem; padding: 0.72rem 0.9rem;
+    }
+    .hr-safety strong { font-weight: 750; }
+    .hr-safety-dot {
+        background: var(--hr-amber); border-radius: 50%; box-shadow: 0 0 0 0.22rem var(--hr-amber-ring);
+        flex: 0 0 auto; height: 0.5rem; margin-top: 0.33rem; width: 0.5rem;
+    }
+
+    /* ---------- Risk result ---------- */
+    .hr-risk {
+        background: linear-gradient(135deg, var(--hr-risk-a), var(--hr-risk-b)); border-radius: 1.1rem;
+        box-shadow: 0 24px 50px -32px var(--hr-risk-a); color: #ffffff; padding: 1.2rem 1.35rem;
+    }
+    .hr-risk-low { --hr-risk-a: #0f5c3d; --hr-risk-b: #177a52; }
+    .hr-risk-moderate { --hr-risk-a: #7a4e06; --hr-risk-b: #9a6410; }
+    .hr-risk-high { --hr-risk-a: #8f1f34; --hr-risk-b: #b8324a; }
+    .hr-risk-top { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: space-between; }
+    .hr-risk-label { font: 650 0.7rem/1 "Segoe UI", system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; }
+    .hr-risk-badge {
+        background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 999px; font-size: 0.7rem; font-weight: 750; padding: 0.32rem 0.62rem;
+    }
+    .hr-risk-value { font-size: 3.4rem; font-weight: 800; letter-spacing: -0.06em; line-height: 1; margin: 0.8rem 0 0.5rem; }
+    .hr-risk-value span { font-size: 1.5rem; font-weight: 650; margin-left: 0.15rem; opacity: 0.85; }
+    .hr-risk-foot { font-size: 0.8rem; line-height: 1.5; }
+
+    @keyframes hr-sweep { from { transform: translateX(-5%); } to { transform: translateX(-45%); } }
+    @media (prefers-reduced-motion: reduce) {
+        .hr-ecg svg { animation: none; }
+    }
+    @media (max-width: 900px) {
+        .hr-topbar { margin-bottom: 1.6rem; }
+        .hr-monitor { min-height: 260px; }
+        .hr-monitor-value { font-size: 3.4rem; margin-top: 2.4rem; }
+        .stApp h1.hr-hero-title { max-width: 100%; }
+    }
+    @media (max-width: 640px) {
+        .block-container { padding-top: 1rem; }
+        .hr-topbar { margin-bottom: 1.1rem; }
+        .stApp h1.hr-hero-title { font-size: clamp(2.3rem, 11vw, 3rem); }
+        .stApp .hr-hero-copy { font-size: 0.95rem; }
+        .hr-chips { margin: 1.05rem 0 1.1rem; }
+        .hr-monitor { display: none; }
+        .stApp h2.hr-auth-title { font-size: 1.35rem; }
+        div[data-testid="stForm"] { padding: 0.95rem 0.9rem; }
+    }
+    </style>
+    """
+    css = css.replace("__HR_VARIABLES__", _css_variables())
+    st.markdown(css, unsafe_allow_html=True)
+
+
+
+def _brand_mark() -> str:
+    return (
+        '<span class="hr-logo" aria-hidden="true">'
+        '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" '
+        'stroke="currentColor" stroke-width="1.9" stroke-linecap="round" '
+        'stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1'
+        'a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/>'
+        "</svg></span>"
+    )
+
+
+def _initials(name: str) -> str:
+    parts = [part for part in name.split() if part]
+    if not parts:
+        return "HR"
+    return "".join(part[0] for part in parts[:2]).upper()
+
+
+ROLE_SUBTITLES = {
+    "patient": "Review your estimates, prepare for appointments, and decide what your care team can see.",
+    "hospital": "Review consenting patients, confirm extracted values, and generate clear follow-up reports.",
+    "admin": "Approve hospital applications and monitor aggregate usage — never patient health records.",
+}
+
+
+def _render_sidebar(user: dict[str, Any]) -> None:
+    name = html.escape(user["name"])
+    role = html.escape(user["role"].title())
+    initials = html.escape(_initials(user["name"]))
+    st.sidebar.markdown(
+        f"""<div class="hr-sidebar-brand">
+            {_brand_mark()}
+            <div>
+                <div class="hr-brand-name">Heart Risk Assistant</div>
+                <div class="hr-brand-sub">Clinical prototype</div>
+            </div>
+        </div>
+        <div class="hr-user-card">
+            <span class="hr-avatar">{initials}</span>
+            <div>
+                <div class="hr-user-name">{name}</div>
+                <div class="hr-role">{role} account</div>
+            </div>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    st.sidebar.markdown('<div class="hr-side-label">Appearance</div>', unsafe_allow_html=True)
+    st.sidebar.markdown(
+        '<p class="hr-sidebar-note">Choose <strong>System</strong>, <strong>Light</strong>, or '
+        "<strong>Dark</strong> from the app menu (⋮) at the top right.</p>",
+        unsafe_allow_html=True,
+    )
+    st.sidebar.markdown('<div class="hr-side-label">Session</div>', unsafe_allow_html=True)
+    if st.sidebar.button("Log out", width="stretch", key="logout_button"):
+        for key in list(st.session_state.keys()):
+            del st.session_state[key]
+        st.rerun()
+    st.sidebar.markdown(
+        '<div class="hr-side-foot">Educational prototype · Not a medical device · Emergency? Call 112.</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def _render_page_header(user: dict[str, Any]) -> None:
+    role = html.escape(user["role"].title())
+    subtitle = html.escape(ROLE_SUBTITLES.get(user["role"], "Your secure workspace."))
+    st.markdown(
+        f"""<div class="hr-pagehead">
+            <div class="hr-kicker">{role} workspace</div>
+            <h1 class="hr-pagehead-title">Heart Risk Assistant</h1>
+            <p class="hr-pagehead-copy">{subtitle}</p>
         </div>""",
         unsafe_allow_html=True,
     )
 
 
 def render_app() -> None:
-    st.set_page_config(page_title="Heart Risk Assistant", page_icon="🫀", layout="wide")
+    st.set_page_config(
+        page_title="Heart Risk Assistant",
+        page_icon="🫀",
+        layout="wide",
+        menu_items={
+            "About": (
+                "Heart Risk Assistant is an educational prototype. "
+                "It is not a medical device and must not be used for clinical decisions."
+            )
+        },
+    )
     initialize_db()
-    _banner()
-    st.title("Heart Risk Assistant")
+    _inject_app_styles()
     try:
         model_bundle = _load_model()
     except (OSError, ValueError, KeyError) as exc:
         st.error(f"The Framingham model could not be loaded: {exc}")
         st.stop()
-
-    client = OllamaClient()
-    if not _ollama_is_available(client.host, client.model):
-        st.info("AI assistant offline. Local extraction fallbacks and the rule-based assistant remain available.")
 
     session_user = st.session_state.get("auth_user")
     user = current_user(session_user["id"]) if session_user else None
@@ -145,12 +523,9 @@ def render_app() -> None:
         _render_portal()
         return
 
-    st.sidebar.markdown(f"Signed in as **{user['name']}**")
-    st.sidebar.caption(f"Role: {user['role'].title()}")
-    if st.sidebar.button("Log out", width="stretch"):
-        for key in list(st.session_state.keys()):
-            del st.session_state[key]
-        st.rerun()
+    _render_sidebar(user)
+    _banner()
+    _render_page_header(user)
 
     if user["role"] == "patient":
         _render_patient_dashboard(require_role(user, "patient"), model_bundle)
@@ -163,85 +538,231 @@ def render_app() -> None:
 
 
 def _render_portal() -> None:
-    login_tab, signup_tab = st.tabs(["Log in", "Create account"])
-    with login_tab:
-        with st.form("login_form"):
-            email = st.text_input("Email", key="login_email")
-            password = st.text_input("Password", type="password", key="login_password")
-            submitted = st.form_submit_button("Log in", type="primary")
-        if submitted:
-            user = authenticate(email, password)
-            if user is None:
-                st.error("Invalid email or password.")
-            else:
-                st.session_state["auth_user"] = user
-                st.rerun()
+    st.markdown(
+        f"""<div class="hr-topbar">
+            <div class="hr-brand-lockup">
+                {_brand_mark()}
+                <div>
+                    <div class="hr-brand-name">Heart Risk Assistant</div>
+                    <div class="hr-brand-sub">Secure portal</div>
+                </div>
+            </div>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    left, right = st.columns([1.06, 0.94], gap="large")
+    with left:
+        st.markdown('<div class="hr-kicker">Heart risk · Bring your results together</div>', unsafe_allow_html=True)
+        st.markdown('<h1 class="hr-hero-title">Know what to <em>check</em> next.</h1>', unsafe_allow_html=True)
+        st.markdown(
+            '<p class="hr-hero-copy">Bring your doctor-reviewed results together, understand a '
+            "prototype estimate, and prepare for the next conversation with your care team.</p>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="hr-chips"><span class="hr-chip">Private local workspace</span>'
+            '<span class="hr-chip">Review every extracted value</span>'
+            '<span class="hr-chip">Not for emergencies</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '''<div class="hr-monitor">
+                <div class="hr-monitor-top"><span>Assessment signal</span></div>
+                <div class="hr-monitor-value">72<small>BPM</small></div>
+                <div class="hr-ecg"><svg viewBox="0 0 900 80" aria-hidden="true"><path d="M0 40 H120 L140 40 L155 16 L173 64 L190 40 H280 L300 40 L315 16 L333 64 L350 40 H440 L460 40 L475 16 L493 64 L510 40 H600 L620 40 L635 16 L653 64 L670 40 H900" fill="none" stroke="currentColor" stroke-width="3"/></svg></div>
+            </div>''',
+            unsafe_allow_html=True,
+        )
 
-    with signup_tab:
-        role = st.selectbox("Account type", ["Patient", "Hospital staff"], key="signup_role")
-        coordinates: tuple[float | None, float | None] = (None, None)
-        if role == "Hospital staff" and st.checkbox("Optionally share browser location", key="hospital_share_location"):
-            location = streamlit_geolocation()
-            coordinates = (location.get("latitude"), location.get("longitude")) if location else (None, None)
-            if coordinates[0] is None:
-                st.caption("Location not shared. You can still register using the address.")
-        with st.form("signup_form"):
-            name = st.text_input("Full name")
-            email = st.text_input("Official email" if role == "Hospital staff" else "Email")
-            password = st.text_input("Password (12-128 characters)", type="password")
-            password_confirmation = st.text_input("Confirm password", type="password")
-            if role == "Patient":
-                address = st.text_area("Address")
-                age = st.number_input("Age", min_value=18, max_value=100, value=35, step=1)
-                sex_label = st.selectbox("Sex", ["Female", "Male", "Other", "Prefer not to say"])
-                phone = st.text_input("Phone")
-                emergency_name = st.text_input("Emergency contact name")
-                emergency_phone = st.text_input("Emergency contact phone")
-            else:
-                hospital_name = st.text_input("Hospital name")
-                address = st.text_area("Hospital address")
-                registration_number = st.text_input("Hospital registration number")
-                phone = st.text_input("Hospital phone")
-            submitted = st.form_submit_button("Create account")
-        if submitted:
-            if password != password_confirmation:
-                st.error("Passwords do not match.")
-            else:
-                try:
-                    if role == "Patient":
-                        sex = {
-                            "Female": "female",
-                            "Male": "male",
-                            "Other": "other",
-                            "Prefer not to say": "prefer_not_to_say",
-                        }[sex_label]
-                        register_patient(
-                            name=name,
-                            email=email,
-                            password=password,
-                            address=address,
-                            age=int(age),
-                            sex=sex,
-                            phone=phone,
-                            emergency_contact_name=emergency_name,
-                            emergency_contact_phone=emergency_phone,
-                        )
-                        st.success("Patient account created. Log in to continue.")
-                    else:
-                        register_hospital(
-                            name=name,
-                            email=email,
-                            password=password,
-                            hospital_name=hospital_name,
-                            address=address,
-                            registration_number=registration_number,
-                            phone=phone,
-                            latitude=coordinates[0],
-                            longitude=coordinates[1],
-                        )
-                        st.success("Hospital application submitted. Admin approval is required before access.")
-                except (ValueError, sqlite3.IntegrityError) as exc:
-                    st.error(str(exc))
+    with right:
+        st.markdown(
+            '<div class="hr-auth-kicker">Access your workspace</div>'
+            '<h2 class="hr-auth-title">Sign in or create an account</h2>',
+            unsafe_allow_html=True,
+        )
+        login_tab, signup_tab = st.tabs(["Log in", "Create account"])
+        with login_tab:
+            with st.form("login_form", enter_to_submit=True):
+                email = st.text_input(
+                    "Email",
+                    key="login_email",
+                    placeholder="you@example.com",
+                )
+                password = st.text_input(
+                    "Password",
+                    key="login_password",
+                    type="password",
+                    placeholder="Your password",
+                )
+                submitted = st.form_submit_button("Log in", type="primary", width="stretch")
+            if submitted:
+                user = authenticate(email, password)
+                if user is None:
+                    st.error("Invalid email or password.")
+                else:
+                    st.session_state["auth_user"] = user
+                    st.rerun()
+
+        with signup_tab:
+            role = st.selectbox(
+                "Account type",
+                ["Patient", "Hospital staff"],
+                key="signup_role",
+                help=(
+                    "Patient: estimate risk, keep your own records, and control hospital sharing. "
+                    "Hospital staff: request approval to review consenting patients and generate reports."
+                ),
+            )
+            coordinates: tuple[float | None, float | None] = (None, None)
+            if role == "Hospital staff":
+                if st.checkbox(
+                    "Optionally share browser location",
+                    key="hospital_share_location",
+                    help="Used only to place the hospital on the demo map. Permission is requested by your browser.",
+                ):
+                    location = streamlit_geolocation()
+                    coordinates = (
+                        (location.get("latitude"), location.get("longitude")) if location else (None, None)
+                    )
+                    if coordinates[0] is None:
+                        st.caption("Location not shared. You can still register using the address.")
+            with st.form("signup_form", enter_to_submit=True):
+                st.markdown(
+                    '<div class="hr-form-section"><span class="hr-step">1</span>Account details</div>',
+                    unsafe_allow_html=True,
+                )
+                name = st.text_input(
+                    "Full name",
+                    help="Your name for a patient account, or the contact person for a hospital application.",
+                )
+                email = st.text_input(
+                    "Official email" if role == "Hospital staff" else "Email",
+                    placeholder="you@example.com",
+                    help=(
+                        "Use a hospital-issued address where possible so the reviewer can verify the application."
+                        if role == "Hospital staff"
+                        else "This becomes your sign-in name. Use an address you can access."
+                    ),
+                )
+                password = st.text_input(
+                    "Password",
+                    type="password",
+                    help="8–128 characters; case-sensitive.",
+                )
+                st.caption("8–128 characters; case-sensitive.")
+                password_confirmation = st.text_input(
+                    "Confirm password",
+                    type="password",
+                )
+                if role == "Patient":
+                    st.markdown(
+                        '<div class="hr-form-section"><span class="hr-step">2</span>About you</div>',
+                        unsafe_allow_html=True,
+                    )
+                    address = st.text_area(
+                        "Home address",
+                        help="Kept in your profile and shared only with a hospital you explicitly join.",
+                    )
+                    age = st.number_input(
+                        "Age",
+                        min_value=18,
+                        max_value=100,
+                        value=35,
+                        step=1,
+                        help="This prototype models adult risk only, from 18 to 100 years.",
+                    )
+                    sex_label = st.selectbox(
+                        "Sex",
+                        ["Female", "Male", "Other", "Prefer not to say"],
+                        help="Used by the Framingham estimate. Choose “Prefer not to say” if you would rather not answer.",
+                    )
+                    phone = st.text_input(
+                        "Phone",
+                        placeholder="+00 000 000 000",
+                        help="For your own profile and your care team's follow-up.",
+                    )
+                    st.markdown(
+                        '<div class="hr-form-section"><span class="hr-step">3</span>Emergency contact</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(
+                        '<p class="hr-note hr-note-muted">Someone we may notify if you trigger an '
+                        "emergency alert. Only a hospital you join can see these details. This app "
+                        "never replaces calling emergency services.</p>",
+                        unsafe_allow_html=True,
+                    )
+                    emergency_name = st.text_input(
+                        "Emergency contact name",
+                        help="A person who knows you and can be reached quickly.",
+                    )
+                    emergency_phone = st.text_input(
+                        "Emergency contact phone",
+                        placeholder="+00 000 000 000",
+                        help="Include the country code so the number works for your care team.",
+                    )
+                else:
+                    st.markdown(
+                        '<div class="hr-form-section"><span class="hr-step">2</span>Hospital details</div>',
+                        unsafe_allow_html=True,
+                    )
+                    hospital_name = st.text_input("Hospital name")
+                    address = st.text_area(
+                        "Hospital address",
+                        help="The physical address of the hospital or clinic you represent.",
+                    )
+                    registration_number = st.text_input(
+                        "Hospital registration number",
+                        help="Official registration or licence number used by the administrator to verify the hospital.",
+                    )
+                    phone = st.text_input(
+                        "Hospital phone",
+                        placeholder="+00 000 000 000",
+                        help="A switchboard or office number the administrator can use to verify the application.",
+                    )
+                submitted = st.form_submit_button(
+                    "Create patient account" if role == "Patient" else "Submit hospital application",
+                    type="primary",
+                    width="stretch",
+                )
+            if submitted:
+                if password != password_confirmation:
+                    st.error("Passwords do not match. Re-enter the same password in both fields.")
+                else:
+                    try:
+                        if role == "Patient":
+                            sex = {
+                                "Female": "female",
+                                "Male": "male",
+                                "Other": "other",
+                                "Prefer not to say": "prefer_not_to_say",
+                            }[sex_label]
+                            register_patient(
+                                name=name,
+                                email=email,
+                                password=password,
+                                address=address,
+                                age=int(age),
+                                sex=sex,
+                                phone=phone,
+                                emergency_contact_name=emergency_name,
+                                emergency_contact_phone=emergency_phone,
+                            )
+                            st.success("Patient account created. Log in to continue.")
+                        else:
+                            register_hospital(
+                                name=name,
+                                email=email,
+                                password=password,
+                                hospital_name=hospital_name,
+                                address=address,
+                                registration_number=registration_number,
+                                phone=phone,
+                                latitude=coordinates[0],
+                                longitude=coordinates[1],
+                            )
+                            st.success("Hospital application submitted. Admin approval is required before access.")
+                    except (ValueError, sqlite3.IntegrityError) as exc:
+                        st.error(str(exc))
 
 
 def _render_patient_dashboard(user: dict[str, Any], bundle: dict[str, Any]) -> None:
@@ -340,216 +861,227 @@ def _render_manual_assessment(
             st.caption("Extraction confidence: " + "; ".join(confidence_fields))
 
     left, right = st.columns([1.3, 1]) if extraction else (st.container(), None)
+    cigarettes_field_was_rendered = "manual_cigs" in st.session_state
     with left:
-        st.subheader("About you")
-        source = f" (From {profile['hospital_name']})" if linked else ""
-        name = st.text_input(
-            f"Name{source}",
-            value=profile["hospital_full_name"] if linked else profile["name"],
-            disabled=linked,
-            key="manual_name",
-        )
-        age_default = profile["hospital_age"] if linked else profile["age"]
-        age = st.number_input(
-            f"Age in years{source}",
-            min_value=18,
-            max_value=100,
-            value=int(age_default) if age_default is not None else None,
-            placeholder="e.g. 45",
-            disabled=linked,
-            key="manual_age",
-        )
-        sex_value = profile["hospital_sex"] if linked else profile["sex"]
-        sex_options = ["Choose one", "female", "male", "other", "prefer_not_to_say"]
-        sex_default = sex_value if sex_value in sex_options else "Choose one"
-        sex = st.selectbox(
-            f"Sex{source}",
-            sex_options,
-            index=sex_options.index(sex_default),
-            format_func=lambda value: value.replace("_", " ").title(),
-            disabled=linked,
-            key="manual_sex",
-        )
-        phone = st.text_input(
-            f"Phone{source}",
-            value=profile["hospital_phone"] if linked else profile["phone"],
-            disabled=linked,
-            key="manual_phone",
-        )
-        st.caption("Use the profile information you want associated with this estimate.")
-        if linked:
-            _render_correction_request(user)
+        unit_columns = st.columns(2)
+        with unit_columns[0]:
+            cholesterol_unit = _lab_unit_selectbox("cholesterol", "manual_chol_unit")
+        with unit_columns[1]:
+            glucose_unit = _lab_unit_selectbox("glucose", "manual_glucose_unit")
 
-        st.subheader("Lifestyle")
-        smoker = st.selectbox(
-            "Do you currently smoke?",
-            ["Not sure", "No", "Yes"],
-            help="Choose Yes only if you smoke now.",
-            key="manual_smoker",
-        )
-        st.caption("This asks about current smoking, not smoking earlier in life.")
-        if smoker == "Yes":
-            cigarettes = st.number_input(
-                "About how many cigarettes do you smoke per day?",
-                min_value=1,
-                max_value=100,
-                value=None,
-                placeholder="e.g. 5",
-                key="manual_cigs",
+        with st.form("manual_assessment_form", enter_to_submit=True):
+            st.subheader("About you")
+            source = f" (From {profile['hospital_name']})" if linked else ""
+            name = st.text_input(
+                f"Name{source}",
+                value=profile["hospital_full_name"] if linked else profile["name"],
+                disabled=linked,
+                key="manual_name",
             )
-            st.caption("Enter a whole-number daily average. This appears only when you answer Yes.")
-        else:
-            cigarettes = None
+            age_default = profile["hospital_age"] if linked else profile["age"]
+            age = st.number_input(
+                f"Age in years{source}",
+                min_value=18,
+                max_value=100,
+                value=int(age_default) if age_default is not None else None,
+                placeholder="e.g. 45",
+                disabled=linked,
+                key="manual_age",
+            )
+            sex_value = profile["hospital_sex"] if linked else profile["sex"]
+            sex_options = ["Choose one", "female", "male", "other", "prefer_not_to_say"]
+            sex_default = sex_value if sex_value in sex_options else "Choose one"
+            sex = st.selectbox(
+                f"Sex{source}",
+                sex_options,
+                index=sex_options.index(sex_default),
+                format_func=lambda value: value.replace("_", " ").title(),
+                disabled=linked,
+                key="manual_sex",
+            )
+            phone = st.text_input(
+                f"Phone{source}",
+                value=profile["hospital_phone"] if linked else profile["phone"],
+                disabled=linked,
+                key="manual_phone",
+            )
+            st.caption("Use the profile information you want associated with this estimate.")
+            st.subheader("Lifestyle")
+            smoker = st.selectbox(
+                "Do you currently smoke?",
+                ["Not sure", "No", "Yes"],
+                help="Choose Yes only if you smoke now.",
+                key="manual_smoker",
+            )
+            st.caption("This asks about current smoking, not smoking earlier in life.")
+            if smoker == "Yes":
+                cigarettes = st.number_input(
+                    "About how many cigarettes do you smoke per day?",
+                    min_value=1,
+                    max_value=100,
+                    value=None,
+                    placeholder="e.g. 5",
+                    key="manual_cigs",
+                )
+                st.caption("Enter a whole-number daily average. This appears only when you answer Yes.")
+            else:
+                cigarettes = None
 
-        st.subheader("Medical history")
-        bp_meds = st.selectbox(
-            "Do you currently take medicine for high blood pressure?",
-            ["Not sure", "No", "Yes"],
-            key="manual_bp_meds",
-        )
-        st.caption("Choose Not sure if you do not know the medicine's purpose.")
-        hypertension = st.selectbox(
-            "Has a doctor ever told you that you have high blood pressure?",
-            ["Not sure", "No", "Yes"],
-            key="manual_hyp",
-        )
-        st.caption("Use what a health professional has told you; do not infer from one reading.")
-        diabetes = st.selectbox(
-            "Has a doctor ever told you that you have diabetes?",
-            ["Not sure", "No", "Yes"],
-            key="manual_diabetes",
-        )
-        st.caption("Choose Not sure if you have not been told either way.")
+            st.subheader("Medical history")
+            bp_meds = st.selectbox(
+                "Do you currently take medicine for high blood pressure?",
+                ["Not sure", "No", "Yes"],
+                key="manual_bp_meds",
+            )
+            st.caption("Choose Not sure if you do not know the medicine's purpose.")
+            hypertension = st.selectbox(
+                "Has a doctor ever told you that you have high blood pressure?",
+                ["Not sure", "No", "Yes"],
+                key="manual_hyp",
+            )
+            st.caption("Use what a health professional has told you; do not infer from one reading.")
+            diabetes = st.selectbox(
+                "Has a doctor ever told you that you have diabetes?",
+                ["Not sure", "No", "Yes"],
+                key="manual_diabetes",
+            )
+            st.caption("Choose Not sure if you have not been told either way.")
 
-        st.subheader("Recent measurements")
-        systolic = st.number_input(
-            "Systolic blood pressure (mmHg) — required",
-            min_value=int(RANGES["sysBP"][0]),
-            max_value=int(RANGES["sysBP"][1]),
-            value=None,
-            placeholder="e.g. 120",
-            key="manual_sbp",
-        )
-        st.caption("Enter the top number from a recent blood-pressure reading.")
-        diastolic = _optional_measurement(
-            "Diastolic blood pressure (mmHg)",
-            "manual_dbp",
-            int(RANGES["diaBP"][0]),
-            int(RANGES["diaBP"][1]),
-            "e.g. 80",
-            "Enter the bottom number from the same reading.",
-        )
-        cholesterol_unit = _lab_unit_selectbox("cholesterol", "manual_chol_unit")
-        cholesterol = _optional_lab_measurement(
-            "Total cholesterol",
-            "manual_chol",
-            "cholesterol",
-            cholesterol_unit,
-            80,
-            600,
-            "e.g. 190" if cholesterol_unit == "mg/dL" else "e.g. 5.2",
-        )
-        st.caption("Use the total cholesterol result shown on your report.")
-        glucose_unit = _lab_unit_selectbox("glucose", "manual_glucose_unit")
-        glucose = _optional_lab_measurement(
-            "Fasting glucose",
-            "manual_glucose",
-            "glucose",
-            glucose_unit,
-            30,
-            600,
-            "e.g. 90" if glucose_unit == "mg/dL" else "e.g. 5.0",
-        )
-        st.caption("Use a fasting glucose result only if your report identifies it as fasting.")
-        height_cm = _optional_measurement(
-            "Height (cm)",
-            "manual_height",
-            100.0,
-            250.0,
-            "e.g. 170",
-            "Enter height in centimetres; it is used with weight to calculate BMI.",
-            step=0.1,
-        )
-        weight_kg = _optional_measurement(
-            "Weight (kg)",
-            "manual_weight",
-            20.0,
-            300.0,
-            "e.g. 70",
-            "Enter weight in kilograms; it is used with height to calculate BMI.",
-            step=0.1,
-        )
-        calculated_bmi = calculate_bmi(height_cm, weight_kg)
-        reported_bmi = None
-        if extraction and extraction.values.get("bmi") is not None:
-            reported_bmi = _optional_measurement(
-                "BMI reported in uploaded PDF (kg/m2)",
-                "manual_reported_bmi",
-                float(RANGES["BMI"][0]),
-                float(RANGES["BMI"][1]),
-                "e.g. 24.5",
-                "Used only when height and weight are not both provided.",
+            st.subheader("Recent measurements")
+            systolic = st.number_input(
+                "Systolic blood pressure (mmHg) — required",
+                min_value=int(RANGES["sysBP"][0]),
+                max_value=int(RANGES["sysBP"][1]),
+                value=None,
+                placeholder="e.g. 120",
+                key="manual_sbp",
+            )
+            st.caption("Enter the top number from a recent blood-pressure reading.")
+            diastolic = _optional_measurement(
+                "Diastolic blood pressure (mmHg)",
+                "manual_dbp",
+                int(RANGES["diaBP"][0]),
+                int(RANGES["diaBP"][1]),
+                "e.g. 80",
+                "Enter the bottom number from the same reading.",
+            )
+            cholesterol = _optional_lab_measurement(
+                "Total cholesterol",
+                "manual_chol",
+                "cholesterol",
+                cholesterol_unit,
+                80,
+                600,
+                "e.g. 190" if cholesterol_unit == "mg/dL" else "e.g. 5.2",
+            )
+            st.caption("Use the total cholesterol result shown on your report.")
+            glucose = _optional_lab_measurement(
+                "Fasting glucose",
+                "manual_glucose",
+                "glucose",
+                glucose_unit,
+                30,
+                600,
+                "e.g. 90" if glucose_unit == "mg/dL" else "e.g. 5.0",
+            )
+            st.caption("Use a fasting glucose result only if your report identifies it as fasting.")
+            height_cm = _optional_measurement(
+                "Height (cm)",
+                "manual_height",
+                100.0,
+                250.0,
+                "e.g. 170",
+                "Enter height in centimetres; it is used with weight to calculate BMI.",
                 step=0.1,
             )
-        if calculated_bmi is not None:
-            st.metric("Calculated BMI", f"{calculated_bmi:.1f} kg/m2")
-            if reported_bmi is not None and abs(calculated_bmi - reported_bmi) > 1:
-                st.warning("The calculated BMI differs from the PDF value. Check height, weight, and the report.")
-        elif reported_bmi is not None:
-            st.metric("BMI from uploaded report", f"{reported_bmi:.1f} kg/m2")
-        else:
-            st.caption("BMI is calculated when both height and weight are available.")
-        heart_rate = _optional_measurement(
-            "Heart rate (beats per minute)",
-            "manual_hr",
-            int(RANGES["heartRate"][0]),
-            int(RANGES["heartRate"][1]),
-            "e.g. 72",
-            "Enter a recent resting heart-rate measurement if available.",
-        )
-
-        features = None
-        warnings: list[str] = []
-        try:
-            features, warnings = build_manual_features(
-                age=age,
-                sex=sex,
-                smoker=smoker,
-                cigarettes_per_day=cigarettes,
-                bp_meds=bp_meds,
-                hypertension=hypertension,
-                diabetes=diabetes,
-                systolic_bp=systolic,
-                diastolic_bp=diastolic,
-                total_cholesterol=convert_to_mg_dl(
-                    cholesterol, "cholesterol", cholesterol_unit
-                ),
-                fasting_glucose=convert_to_mg_dl(glucose, "glucose", glucose_unit),
-                height_cm=height_cm,
-                weight_kg=weight_kg,
-                heart_rate=heart_rate,
-                reported_bmi=reported_bmi,
+            weight_kg = _optional_measurement(
+                "Weight (kg)",
+                "manual_weight",
+                20.0,
+                300.0,
+                "e.g. 70",
+                "Enter weight in kilograms; it is used with height to calculate BMI.",
+                step=0.1,
             )
-        except ValueError as exc:
-            form_error = str(exc)
-        else:
-            form_error = None
-            for warning in warnings:
-                st.warning(warning)
+            calculated_bmi = calculate_bmi(height_cm, weight_kg)
+            reported_bmi = None
+            if extraction and extraction.values.get("bmi") is not None:
+                reported_bmi = _optional_measurement(
+                    "BMI reported in uploaded PDF (kg/m2)",
+                    "manual_reported_bmi",
+                    float(RANGES["BMI"][0]),
+                    float(RANGES["BMI"][1]),
+                    "e.g. 24.5",
+                    "Used only when height and weight are not both provided.",
+                    step=0.1,
+                )
+            if calculated_bmi is not None:
+                st.metric("Calculated BMI", f"{calculated_bmi:.1f} kg/m2")
+                if reported_bmi is not None and abs(calculated_bmi - reported_bmi) > 1:
+                    st.warning("The calculated BMI differs from the PDF value. Check height, weight, and the report.")
+            elif reported_bmi is not None:
+                st.metric("BMI from uploaded report", f"{reported_bmi:.1f} kg/m2")
+            else:
+                st.caption("BMI is calculated when both height and weight are available.")
+            heart_rate = _optional_measurement(
+                "Heart rate (beats per minute)",
+                "manual_hr",
+                int(RANGES["heartRate"][0]),
+                int(RANGES["heartRate"][1]),
+                "e.g. 72",
+                "Enter a recent resting heart-rate measurement if available.",
+            )
 
-        valid = required_fields_valid(age, sex, systolic)
-        if form_error and valid:
-            st.error(form_error)
-        submitted = st.button(
-            "Calculate and save estimate",
-            type="primary",
-            disabled=not valid,
-            key="calculate_manual_assessment",
-        )
+            features = None
+            warnings: list[str] = []
+            try:
+                features, warnings = build_manual_features(
+                    age=age,
+                    sex=sex,
+                    smoker=smoker,
+                    cigarettes_per_day=cigarettes,
+                    bp_meds=bp_meds,
+                    hypertension=hypertension,
+                    diabetes=diabetes,
+                    systolic_bp=systolic,
+                    diastolic_bp=diastolic,
+                    total_cholesterol=convert_to_mg_dl(
+                        cholesterol, "cholesterol", cholesterol_unit
+                    ),
+                    fasting_glucose=convert_to_mg_dl(glucose, "glucose", glucose_unit),
+                    height_cm=height_cm,
+                    weight_kg=weight_kg,
+                    heart_rate=heart_rate,
+                    reported_bmi=reported_bmi,
+                )
+            except ValueError as exc:
+                form_error = str(exc)
+            else:
+                form_error = None
+                for warning in warnings:
+                    st.warning(warning)
+
+            valid = required_fields_valid(age, sex, systolic)
+            submitted = st.form_submit_button(
+                "Calculate and save estimate",
+                type="primary",
+                key="calculate_manual_assessment",
+            )
+    if linked:
+        with left:
+            _render_correction_request(user)
 
     if right is not None:
         with right:
             _render_manual_source_preview()
+
+    if submitted and smoker == "Yes" and not cigarettes_field_was_rendered:
+        st.info("Review the cigarettes-per-day field, then submit again.")
+        return
+
+    if submitted and not valid:
+        st.error("Enter age, sex, and systolic blood pressure before calculating.")
+        return
 
     if submitted and valid:
         if form_error or features is None:
@@ -732,12 +1264,14 @@ def _render_manual_source_preview() -> None:
 
 def _render_correction_request(user: dict[str, Any]) -> None:
     with st.expander("Report a mistake in the hospital profile"):
-        details = st.text_area(
-            "What should the hospital check?",
-            max_chars=1000,
-            key="hospital_correction_details",
-        )
-        if st.button("Send correction request", key="send_hospital_correction"):
+        with st.form("hospital_correction_form", enter_to_submit=True):
+            details = st.text_area(
+                "What should the hospital check?",
+                max_chars=1000,
+                key="hospital_correction_details",
+            )
+            submitted = st.form_submit_button("Send correction request")
+        if submitted:
             try:
                 create_hospital_correction_request(user, details)
                 st.success("Correction request sent to the hospital for review.")
@@ -777,12 +1311,16 @@ def _render_saved_assessment(record: dict[str, Any], bundle: dict[str, Any]) -> 
     probability = float(record["risk_probability"])
     thresholds = bundle["risk_thresholds"]
     level = risk_level(probability, thresholds)
-    color = {"Low": "#2e9e6b", "Moderate": "#e0a21b", "High": "#d6455a"}[level]
     st.markdown(
-        f'<div style="background:{color};color:white;padding:18px;border-radius:14px">'
-        f'<div style="font-size:18px">Estimated 10-year probability</div>'
-        f'<div style="font-size:42px;font-weight:700">{probability * 100:.1f}%</div>'
-        f'<div>Prototype score band: {level}</div></div>',
+        f"""<div class="hr-risk hr-risk-{level.lower()}">
+            <div class="hr-risk-top">
+                <span class="hr-risk-label">Estimated 10-year probability</span>
+                <span class="hr-risk-badge">Prototype band · {level}</span>
+            </div>
+            <div class="hr-risk-value">{probability * 100:.1f}<span>%</span></div>
+            <div class="hr-risk-foot">A statistical estimate from self-reported or clinician-confirmed
+            values. It is not a diagnosis and is not clinically validated.</div>
+        </div>""",
         unsafe_allow_html=True,
     )
     st.caption(
@@ -955,8 +1493,10 @@ def _render_hospital_link_flow(user: dict[str, Any]) -> None:
     verified_record = st.session_state.get("pending_hospital_prefill")
     if hospital is None:
         st.session_state.pop("hospital_link_consent", None)
-        code = st.text_input("Hospital code", key="hospital_join_code")
-        if st.button("Continue with hospital code", key="lookup_hospital_code"):
+        with st.form("hospital_code_form", enter_to_submit=True):
+            code = st.text_input("Hospital code", key="hospital_join_code")
+            lookup_submitted = st.form_submit_button("Continue with hospital code")
+        if lookup_submitted:
             try:
                 hospital = lookup_hospital_code(user, code)
                 st.session_state["pending_hospital_lookup"] = {
@@ -971,13 +1511,15 @@ def _render_hospital_link_flow(user: dict[str, Any]) -> None:
     st.write(f"Hospital: **{hospital['hospital_name']}**")
     if verified_record is None:
         st.caption("Verify your hospital record with the ID and date of birth already on file.")
-        patient_id = st.text_input("Hospital patient ID", key="hospital_patient_id")
-        birth_date = st.text_input(
-            "Date of birth (YYYY-MM-DD)",
-            placeholder="e.g. 1981-01-01",
-            key="hospital_patient_dob",
-        )
-        if st.button("Verify hospital record", key="verify_hospital_record"):
+        with st.form("hospital_record_verification_form", enter_to_submit=True):
+            patient_id = st.text_input("Hospital patient ID", key="hospital_patient_id")
+            birth_date = st.text_input(
+                "Date of birth (YYYY-MM-DD)",
+                placeholder="e.g. 1981-01-01",
+                key="hospital_patient_dob",
+            )
+            verify_submitted = st.form_submit_button("Verify hospital record")
+        if verify_submitted:
             st.session_state.pop("pending_hospital_prefill", None)
             try:
                 st.session_state["pending_hospital_prefill"] = verify_hospital_record(
@@ -1143,7 +1685,10 @@ def _render_hospital_confirmation(
     left, right = st.columns([1.25, 1])
     confirmed: dict[str, Any] = {}
     with left:
-        with st.form(f"hospital_confirm_{patient['id']}"):
+        with st.form(
+            f"hospital_confirm_{patient['id']}",
+            enter_to_submit=True,
+        ):
             for field, spec in FIELD_SPEC.items():
                 initial = result.values[field]
                 if initial is None and field == "age":

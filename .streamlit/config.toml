@@ -1,0 +1,82 @@
+# Heart Risk Assistant appearance.
+#
+# Defining both [theme.light] and [theme.dark] enables the built-in appearance
+# switcher in the app menu (System / Light / Dark). Light is the default.
+
+[client]
+toolbarMode = "viewer"
+
+[theme]
+base = "light"
+font = "Segoe UI, system-ui, sans-serif"
+headingFont = "Segoe UI, system-ui, sans-serif"
+codeFont = "Consolas, monospace"
+baseFontSize = 16
+baseFontWeight = 400
+baseRadius = "0.75rem"
+buttonRadius = "0.7rem"
+showSidebarBorder = false
+paddingTop = "1.5rem"
+paddingBottom = "3rem"
+
+[theme.light]
+primaryColor = "#0f766e"
+backgroundColor = "#fbfdfc"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0f2e2b"
+borderColor = "#d7e4df"
+linkColor = "#0f766e"
+redColor = "#d6455a"
+orangeColor = "#b96b25"
+yellowColor = "#a97a12"
+blueColor = "#2f6f9f"
+greenColor = "#0f766e"
+violetColor = "#6d5bd0"
+grayColor = "#5b7370"
+dataframeBorderColor = "#d7e4df"
+dataframeHeaderBackgroundColor = "#e9f2ef"
+dataframeHeaderTextColor = "#0f2e2b"
+chartCategoricalColors = [
+    "#0f766e",
+    "#d6455a",
+    "#c08a2c",
+    "#2f6f9f",
+    "#6d5bd0",
+    "#4a9a86",
+]
+chartSequentialColors = ["#eaf7f2", "#d3ede3", "#b9e8d4", "#93dbc1", "#6fbfa8", "#4aa68d", "#2f8f7c", "#1c7a6a", "#0f766e", "#0a5c56"]
+
+[theme.light.sidebar]
+backgroundColor = "#f3f8f6"
+secondaryBackgroundColor = "#ffffff"
+
+[theme.dark]
+primaryColor = "#5eead4"
+backgroundColor = "#081416"
+secondaryBackgroundColor = "#101e21"
+textColor = "#e6f2ef"
+borderColor = "#23383a"
+linkColor = "#5eead4"
+redColor = "#ff8b95"
+orangeColor = "#f0aa6c"
+yellowColor = "#f2c063"
+blueColor = "#7fb2e2"
+greenColor = "#5eead4"
+violetColor = "#b9a2f5"
+grayColor = "#9db4b0"
+dataframeBorderColor = "#23383a"
+dataframeHeaderBackgroundColor = "#132529"
+dataframeHeaderTextColor = "#e6f2ef"
+chartCategoricalColors = [
+    "#5eead4",
+    "#ff8b95",
+    "#f2c063",
+    "#7fb2e2",
+    "#b9a2f5",
+    "#8fd6bd",
+]
+chartSequentialColors = ["#0a1f21", "#0e2b2c", "#123b38", "#174d47", "#1c5f56", "#237566", "#2a8a77", "#35a58e", "#4ac2a9", "#5eead4"]
+
+[theme.dark.sidebar]
+backgroundColor = "#0b191b"
+secondaryBackgroundColor = "#101e21"

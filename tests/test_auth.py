@@ -45,6 +45,20 @@ def test_login_hashing_and_role_access(tmp_path):
         require_role(user, "admin")
 
 
+def test_password_length_requires_at_least_eight_characters(tmp_path):
+    db_path = tmp_path / "short-password.sqlite3"
+    password = "a" * 8
+    user_id = create_patient(db_path, password)
+
+    assert authenticate("patient@example.test", password, str(db_path))["id"] == user_id
+
+    with pytest.raises(ValueError, match="between 8 and 128 characters"):
+        create_patient(tmp_path / "too-short.sqlite3", "a" * 7)
+
+    with pytest.raises(ValueError, match="between 8 and 128 characters"):
+        create_patient(tmp_path / "too-long.sqlite3", "a" * 129)
+
+
 def test_hospital_registration_is_pending_until_approved(tmp_path):
     db_path = tmp_path / "accounts.sqlite3"
     password = secrets.token_urlsafe(16)

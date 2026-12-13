@@ -29,8 +29,8 @@ def _validate_account(name: str, email: str, password: str) -> tuple[str, str, s
         raise ValueError("Name is required and must be at most 120 characters")
     if not EMAIL_RE.fullmatch(email) or len(email) > 254:
         raise ValueError("Enter a valid email address")
-    if len(password) < 12 or len(password) > 128:
-        raise ValueError("Password must be between 12 and 128 characters")
+    if len(password) < 8 or len(password) > 128:
+        raise ValueError("Password must be between 8 and 128 characters")
     return name, email, password
 
 
