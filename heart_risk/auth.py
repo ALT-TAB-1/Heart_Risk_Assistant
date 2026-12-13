@@ -153,6 +153,19 @@ def register_hospital(
     return user_id
 
 
+def create_seed_admin(
+    *, name: str, email: str, password: str, db_path: str | None = None
+) -> str:
+    initialize_db(db_path)
+    with connect(db_path) as connection:
+        existing = connection.execute(
+            "SELECT 1 FROM users WHERE role = 'admin' LIMIT 1"
+        ).fetchone()
+        if existing:
+            raise ValueError("An admin account already exists")
+        return _insert_user(connection, name, email, password, "admin")
+
+
 def authenticate(
     email: str, password: str, db_path: str | None = None
 ) -> dict[str, Any] | None:

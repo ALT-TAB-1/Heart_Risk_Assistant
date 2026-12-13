@@ -1,0 +1,109 @@
+import pytest
+
+from heart_risk.auth import (
+    authenticate,
+    create_seed_admin,
+    register_hospital,
+    register_patient,
+)
+from heart_risk.services import (
+    admin_overview,
+    approve_hospital,
+    create_emergency_alert,
+    hospital_alerts,
+    hospital_patients,
+    join_hospital,
+    patient_history,
+    pending_hospitals,
+    respond_to_alert,
+    save_assessment,
+    withdraw_consent,
+)
+
+
+def setup_users(db_path):
+    create_seed_admin(
+        name="Demo Admin",
+        email="admin@example.test",
+        password="demo-admin-password",
+        db_path=str(db_path),
+    )
+    hospital_id = register_hospital(
+        name="Demo Staff",
+        email="hospital@example.test",
+        password="demo-hospital-password",
+        hospital_name="Demo Hospital",
+        address="Demo hospital address",
+        registration_number="DEMO-HOSP-1",
+        phone="0000000002",
+        db_path=str(db_path),
+    )
+    patient_id = register_patient(
+        name="Demo Patient",
+        email="patient@example.test",
+        password="demo-patient-password",
+        address="Demo patient address",
+        age=45,
+        sex="female",
+        phone="0000000000",
+        emergency_contact_name="Demo Contact",
+        emergency_contact_phone="0000000001",
+        db_path=str(db_path),
+    )
+    return (
+        authenticate("admin@example.test", "demo-admin-password", str(db_path)),
+        authenticate("hospital@example.test", "demo-hospital-password", str(db_path)),
+        authenticate("patient@example.test", "demo-patient-password", str(db_path)),
+        hospital_id,
+        patient_id,
+    )
+
+
+def test_consent_controls_hospital_visibility_and_is_withdrawable(tmp_path):
+    db_path = tmp_path / "services.sqlite3"
+    admin, hospital, patient, hospital_id, patient_id = setup_users(db_path)
+
+    assert pending_hospitals(admin, str(db_path))[0]["user_id"] == hospital_id
+    with pytest.raises(PermissionError):
+        hospital_patients(hospital, str(db_path))
+    code = approve_hospital(admin, hospital_id, str(db_path))
+    with pytest.raises(ValueError, match="Explicit consent"):
+        join_hospital(patient, code, False, str(db_path))
+    join_hospital(patient, code, True, str(db_path))
+    save_assessment(patient, {"age": 45}, 0.2, ["age"], str(db_path))
+
+    assert [row["id"] for row in hospital_patients(hospital, str(db_path))] == [patient_id]
+    assert len(patient_history(hospital, patient_id, str(db_path))) == 1
+    with pytest.raises(PermissionError):
+        patient_history(hospital, "some-other-patient", str(db_path))
+
+    withdraw_consent(patient, str(db_path))
+    assert hospital_patients(hospital, str(db_path)) == []
+    with pytest.raises(PermissionError, match="consent"):
+        patient_history(hospital, patient_id, str(db_path))
+
+
+def test_emergency_alert_is_hospital_scoped_and_can_be_accepted(tmp_path):
+    db_path = tmp_path / "services.sqlite3"
+    admin, hospital, patient, hospital_id, patient_id = setup_users(db_path)
+    code = approve_hospital(admin, hospital_id, str(db_path))
+    with pytest.raises(PermissionError):
+        create_emergency_alert(patient, db_path=str(db_path))
+    join_hospital(patient, code, True, str(db_path))
+
+    alert_id = create_emergency_alert(patient, 17.4, 78.5, str(db_path))
+    alerts = hospital_alerts(hospital, str(db_path))
+    assert len(alerts) == 1
+    assert alerts[0]["id"] == alert_id
+    assert alerts[0]["patient_id"] == patient_id
+    respond_to_alert(hospital, alert_id, str(db_path))
+    assert hospital_alerts(hospital, str(db_path))[0]["status"] == "responding"
+    with pytest.raises(ValueError, match="already accepted"):
+        respond_to_alert(hospital, alert_id, str(db_path))
+
+    assert admin_overview(admin, str(db_path)) == {
+        "patients": 1,
+        "pending_hospitals": 0,
+        "approved_hospitals": 1,
+        "rejected_hospitals": 0,
+    }
